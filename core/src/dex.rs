@@ -99,13 +99,28 @@ pub fn sleb128(d: &[u8], off: &mut usize) -> R<i32> {
     })
 }
 
-fn type_list(d: &[u8], off: usize) -> R<Vec<u32>> {
+/// Most parameters a method prototype can have: its arguments fit in 255 registers.
+const MAX_PARAMS: usize = 255;
+
+/// A `type_list` of at most `max` entries. A size past `max` or past the end of the data is
+/// refused before any entry is read: in a damaged DEX it is garbage (often millions), and every
+/// `proto_parts` call would otherwise walk it.
+fn type_list(d: &[u8], off: usize, max: usize) -> R<Vec<u32>> {
     if off == 0 {
         return Ok(vec![]);
     }
-    (0..u32_at(d, off)? as usize)
-        .map(|i| u16_at(d, off + 4 + i * 2).map(u32::from))
-        .collect()
+    let n = u32_at(d, off)? as usize;
+    let items = d
+        .get(off + 4..)
+        .and_then(|t| t.get(..n.checked_mul(2)?))
+        .filter(|_| n <= max)
+        .ok_or_else(|| Error::dex("bad type list"))?;
+    Ok(items
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| u16::from_le_bytes(*c) as u32)
+        .collect())
 }
 
 pub fn parse_tries(d: &[u8], code_off: usize, units: usize) -> R<Vec<Try>> {
@@ -113,18 +128,32 @@ pub fn parse_tries(d: &[u8], code_off: usize, units: usize) -> R<Vec<Try>> {
     // try_items are 4-byte aligned after insns
     let tries = code_off + 16 + units * 2 + (units % 2) * 2;
     let list = tries + n * 8;
+    if list > d.len() {
+        return Err(Error::dex("try items past end"));
+    }
+    // a handler jumps into this method's code: an address past it means the list is garbage
+    // (a damaged DEX), refused at once instead of read to the end of the file once per try
+    let addr = |h: &mut usize| {
+        Some(uleb128(d, h)?)
+            .filter(|&a| (a as usize) < units)
+            .ok_or_else(|| Error::dex("handler past code"))
+    };
     let mut out = Vec::with_capacity(n);
     for t in 0..n {
         let o = tries + t * 8;
         let mut h = list + u16_at(d, o + 6)? as usize;
         let size = sleb128(d, &mut h)?;
+        // each handler takes two bytes at least
+        if size.unsigned_abs() as usize > d.len().saturating_sub(h) / 2 {
+            return Err(Error::dex("handler list past end"));
+        }
         let mut handlers = Vec::new();
         for _ in 0..size.unsigned_abs() {
             let ty = uleb128(d, &mut h)?;
-            handlers.push((Some(ty), uleb128(d, &mut h)?));
+            handlers.push((Some(ty), addr(&mut h)?));
         }
         if size <= 0 {
-            handlers.push((None, uleb128(d, &mut h)?));
+            handlers.push((None, addr(&mut h)?));
         }
         out.push(Try {
             start: u32_at(d, o)?,
@@ -212,7 +241,7 @@ impl<'a> Dex<'a> {
     pub fn proto_parts(&self, idx: u32) -> R<(String, Vec<String>)> {
         let off = self.proto_ids + idx as usize * 12;
         let ret = self.type_name(u32_at(self.data, off + 4)?)?;
-        let params = type_list(self.data, u32_at(self.data, off + 8)? as usize)?;
+        let params = type_list(self.data, u32_at(self.data, off + 8)? as usize, MAX_PARAMS)?;
         Ok((
             ret,
             params
@@ -356,10 +385,14 @@ impl<'a> Dex<'a> {
             access: u32_at(self.data, off + 4)?,
             class: self.class_descriptor(i)?,
             superclass: self.superclass(i)?,
-            interfaces: type_list(self.data, u32_at(self.data, off + 12)? as usize)?
-                .into_iter()
-                .map(|t| self.type_name(t))
-                .collect::<R<_>>()?,
+            interfaces: type_list(
+                self.data,
+                u32_at(self.data, off + 12)? as usize,
+                u16::MAX as usize,
+            )?
+            .into_iter()
+            .map(|t| self.type_name(t))
+            .collect::<R<_>>()?,
             source_file: match u32_at(self.data, off + 16)? {
                 u32::MAX => None,
                 s => self.string(s).ok(),
@@ -381,15 +414,29 @@ impl<'a> Dex<'a> {
             }); // marker interface etc.
         }
         let d = self.data;
-        let sf = uleb128(d, &mut off)?;
-        let inf = uleb128(d, &mut off)?;
-        let dm = uleb128(d, &mut off)?;
-        let vm = uleb128(d, &mut off)?;
+        let sf = uleb128(d, &mut off)? as u64;
+        let inf = uleb128(d, &mut off)? as u64;
+        let dm = uleb128(d, &mut off)? as u64;
+        let vm = uleb128(d, &mut off)? as u64;
+        // A class lists each of its members once, so it can't have more than the id tables
+        // hold, and every entry takes 2 (field) or 3 (method) bytes at least. In a damaged DEX
+        // the sizes are garbage: refuse them here, not after reading to the end of the file.
+        let [_, _, n_fields, n_methods] = self.counts().map(|n| n as u64);
+        if sf + inf > n_fields
+            || dm + vm > n_methods
+            || 2 * (sf + inf) + 3 * (dm + vm) > d.len().saturating_sub(off) as u64
+        {
+            return Err(Error::dex("class_data sizes past the id tables"));
+        }
+        let bad_idx = || Error::dex("class_data member past the id table");
         let mut fields = Vec::with_capacity((sf + inf) as usize);
         for count in [sf, inf] {
             let mut idx = 0u32; // field_idx is delta-encoded, restarting per list
             for _ in 0..count {
-                idx += uleb128(d, &mut off)?;
+                idx = idx
+                    .checked_add(uleb128(d, &mut off)?)
+                    .filter(|&i| (i as u64) < n_fields)
+                    .ok_or_else(bad_idx)?;
                 fields.push((idx, uleb128(d, &mut off)?));
             }
         }
@@ -397,7 +444,10 @@ impl<'a> Dex<'a> {
         for count in [dm, vm] {
             let mut idx = 0u32; // method_idx is delta-encoded, restarting per list
             for _ in 0..count {
-                idx += uleb128(d, &mut off)?;
+                idx = idx
+                    .checked_add(uleb128(d, &mut off)?)
+                    .filter(|&i| (i as u64) < n_methods)
+                    .ok_or_else(bad_idx)?;
                 let access = uleb128(d, &mut off)?;
                 let code_off = uleb128(d, &mut off)? as usize;
                 let code = if code_off == 0 {
