@@ -97,9 +97,6 @@ impl State {
         crate::input::Input::open(&self.path)
     }
 
-    /// Every decoded text resource by res path: the manifest and the values XML of every
-    /// configuration. Decoded from the table on first use, so commands that never read resources
-    /// (smali, classes, decompile, …) never pay for 80 languages of strings.
     /// How many methods the APK defines (every class's class_data; only `info` asks).
     pub fn methods(&self) -> usize {
         *self.methods.get_or_init(|| {
@@ -114,8 +111,17 @@ impl State {
         })
     }
 
+    /// Every decoded text resource by res path: the manifest and the values XML of every
+    /// configuration. Decoded from the table on first use, so commands that never read resources
+    /// (smali, classes, decompile, …) never pay for 80 languages of strings.
     pub fn texts(&self) -> &BTreeMap<String, String> {
         &self.resources().0
+    }
+
+    /// The decoded AndroidManifest.xml alone: what `texts()` holds under that name, without
+    /// decoding every values file of the resource table to get it.
+    pub fn manifest_text(&self) -> Option<&str> {
+        self.manifest.as_deref()
     }
 
     /// Res path -> path inside the APK of every file resource (layouts, drawables, …).

@@ -37,11 +37,7 @@ pub fn sdk_share(st: &State) -> Vec<(String, usize, usize)> {
 
 /// Security-relevant summary of the manifest and APK layout, as readable text.
 pub fn overview(st: &State) -> String {
-    let m = st
-        .texts()
-        .get("AndroidManifest.xml")
-        .map(String::as_str)
-        .unwrap_or("");
+    let m = st.manifest_text().unwrap_or("");
     // elements as (tag, attributes text, depth-ordered); the decoder writes one element per `<`
     let elems: Vec<(&str, &str)> = m
         .split('<')
