@@ -1067,13 +1067,7 @@ fn enum_constants(
     // temporaries still referenced (e.g. by the values array) now name their constant
     let keep: Vec<String> = keep
         .into_iter()
-        .map(|l| {
-            let mut l = l;
-            for (tmp, field) in &alias {
-                l = replace_word(&l, tmp, field);
-            }
-            l
-        })
+        .map(|l| replace_words(&l, &alias))
         .collect();
     let body: Vec<&String> = keep
         .iter()
@@ -1109,23 +1103,37 @@ fn constant(field: &str, args: &[String]) -> Option<(i64, String)> {
     ))
 }
 
-fn replace_word(s: &str, from: &str, to: &str) -> String {
+/// Rename whole identifiers in one pass: each word is looked up once, so a rename whose result
+/// is itself a key (`ahm -> kgy`, `ahm2 -> ahm`) is not renamed again, whatever the map's order.
+/// Type markers (`\u{1}a.b/C\u{2}`) and string or char literals are copied as they are.
+fn replace_words(s: &str, names: &HashMap<String, String>) -> String {
+    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
     let mut out = String::with_capacity(s.len());
-    let b = s.as_bytes();
     let mut i = 0;
-    let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || c == b'$';
-    while i < s.len() {
-        if s[i..].starts_with(from)
-            && (i == 0 || !word(b[i - 1]))
-            && b.get(i + from.len()).is_none_or(|&c| !word(c))
-        {
-            out += to;
-            i += from.len();
-        } else {
-            let ch = s[i..].chars().next().unwrap();
-            out.push(ch);
-            i += ch.len_utf8();
-        }
+    while let Some(c) = s[i..].chars().next() {
+        let end = match c {
+            '\u{1}' => s[i..].find('\u{2}').map_or(s.len(), |j| i + j + 1),
+            '"' | '\'' => {
+                let mut esc = false;
+                s[i + 1..]
+                    .char_indices()
+                    .find(|&(_, ch)| {
+                        let close = !esc && ch == c;
+                        esc = !esc && ch == '\\';
+                        close
+                    })
+                    .map_or(s.len(), |(j, _)| i + 1 + j + 1)
+            }
+            c if word(c) => {
+                let j = s[i..].find(|ch: char| !word(ch)).map_or(s.len(), |j| i + j);
+                out += names.get(&s[i..j]).map_or(&s[i..j], String::as_str);
+                i = j;
+                continue;
+            }
+            c => i + c.len_utf8(),
+        };
+        out += &s[i..end];
+        i = end;
     }
     out
 }
