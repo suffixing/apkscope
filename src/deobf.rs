@@ -135,8 +135,13 @@ pub fn enabled() -> bool {
 pub fn class(desc: &str) -> Option<&'static str> {
     // a renamed outer class carries its nested classes along: `La/C$In;` -> `La/New$In;`
     let renamed = user(|u| {
+        // most sessions have no renames: skip the per-`$` lookups (an allocation each)
+        if u.classes.is_empty() {
+            return None;
+        }
         u.classes.get(desc).cloned().or_else(|| {
-            let mut cut = desc.len() - 1;
+            // the body without its `;` (a malformed DEX can hand us "" or a name with no `;`)
+            let mut cut = desc.strip_suffix(';').unwrap_or(desc).len();
             while let Some(k) = desc[..cut].rfind('$') {
                 if let Some(o) = u.classes.get(&format!("{};", &desc[..k])) {
                     return Some(format!("{}{}", o.trim_end_matches(';'), &desc[k..]));
@@ -146,11 +151,27 @@ pub fn class(desc: &str) -> Option<&'static str> {
             None
         })
     });
-    if let Some(n) = renamed {
-        // shortcut: leaks the string per lookup of a user-renamed class; a few bytes per render
-        return Some(Box::leak(n.into_boxed_str()));
+    match renamed {
+        Some(n) => Some(intern(n)),
+        None => CLASSES.get()?.get(desc).map(String::as_str),
     }
-    CLASSES.get()?.get(desc).map(String::as_str)
+}
+
+/// One `'static` copy per distinct name: callers keep `&'static str` names, and a viewer or
+/// MCP session that renders the same renamed class again and again reuses its copy instead of
+/// leaking a new one per lookup. Bounded by the distinct names the user's renames produce.
+fn intern(n: String) -> &'static str {
+    static NAMES: OnceLock<std::sync::Mutex<HashSet<&'static str>>> = OnceLock::new();
+    let mut set = NAMES
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if let Some(&s) = set.get(n.as_str()) {
+        return s;
+    }
+    let s: &'static str = Box::leak(n.into_boxed_str());
+    set.insert(s);
+    s
 }
 
 fn user<T>(f: impl FnOnce(&Notes) -> Option<T>) -> Option<T> {
