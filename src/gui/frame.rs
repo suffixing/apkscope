@@ -6,6 +6,14 @@ impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll();
         self.style(ctx);
+        // a rebuilt font atlas moves every glyph: lay the documents out again
+        let atlas = ctx.fonts(|f| Arc::as_ptr(&f.texture_atlas()) as usize);
+        if atlas != self.font_atlas {
+            self.font_atlas = atlas;
+            for d in &mut self.docs {
+                d.job = None;
+            }
+        }
         if let (Some(st), false) = (self.st, self.titled) {
             let name = std::path::Path::new(&st.path)
                 .file_name()
@@ -541,7 +549,8 @@ impl eframe::App for App {
             } else if let Some(text) = doc.text.clone() {
             let key = (pal.bg, (size * 10.0) as u32, doc.mark, doc.sel.clone());
             if doc.job.as_ref().is_none_or(|j| j.0 != key) {
-                doc.job = Some((key, highlight(&text, &pal, size, doc.mark, doc.sel.as_deref())));
+                let job = highlight(&text, &pal, size, doc.mark, doc.sel.as_deref());
+                doc.job = Some((key, ui.fonts(|f| f.layout_job(job))));
             }
             let job = doc.job.as_ref().unwrap().1.clone();
             let mut area = egui::ScrollArea::both().id_salt(doc.open.name()).auto_shrink(false);

@@ -84,8 +84,10 @@ struct Doc {
     /// 1-based line to scroll to and mark
     mark: Option<usize>,
     scroll_pending: bool,
-    /// highlighted text and what it was built for: (background, font size x10, marked line, selected word)
-    job: Option<(JobKey, LayoutJob)>,
+    /// highlighted text, laid out once, and what it was built for: (background, font size
+    /// x10, marked line, selected word). Kept as a galley so a frame shares it instead of
+    /// cloning and re-hashing a whole-class layout job (megabytes on big classes) per repaint.
+    job: Option<(JobKey, Arc<egui::Galley>)>,
     /// identifier clicked in the code, marked everywhere in the file
     sel: Option<String>,
     find: String,
@@ -262,6 +264,9 @@ pub struct App {
     folded: std::collections::HashSet<String>,
     hits_filter: String,
     titled: bool,
+    /// the font atlas the documents' galleys were laid out against: egui rebuilds it (new
+    /// glyph positions) when it fills up or the scale changes, and every galley goes stale
+    font_atlas: usize,
     logo: Option<egui::TextureHandle>,
     live: live_ui::LiveUi,
 }
@@ -358,6 +363,7 @@ impl App {
             folded: Default::default(),
             hits_filter: String::new(),
             titled: false,
+            font_atlas: 0,
             logo: None,
             live: Default::default(),
         };
