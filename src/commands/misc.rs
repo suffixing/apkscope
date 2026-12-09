@@ -92,28 +92,44 @@ fn export_run(path: &str, out: &str, deobf: bool) -> Result<(), String> {
     let mut apk = crate::export::Apk::new(crate::input::Input::open(path)?)?;
     let root = std::path::Path::new(out);
     let main_dir = root.join("app/src/main");
+    // resources first: they take seconds where the sources take minutes, and a table
+    // apkscope cannot read must not cost the sources, or be reported only at the end
+    let (res_err, manifest) = match export::resources(&mut apk, &main_dir) {
+        Ok((st, manifest)) => {
+            crate::note!(
+                "resources: {} values files, {} res files ({} binary XML decoded), {} assets/libs in {:.1}s",
+                st.values,
+                st.files,
+                st.xml_decoded,
+                st.other,
+                start.elapsed().as_secs_f64()
+            );
+            (None, manifest)
+        }
+        Err(e) => {
+            eprintln!("apkscope: resources not exported: {e}; exporting the sources anyway");
+            (Some(e), None)
+        }
+    };
+    let t = std::time::Instant::now();
     let (n, failed) = export::sources(&apk.dex()?, &main_dir.join("java"), deobf);
     crate::note!(
         "sources: {n} classes ({failed} failed) in {:.1}s",
-        start.elapsed().as_secs_f64()
-    );
-    let t = std::time::Instant::now();
-    let (st, manifest) = export::resources(&mut apk, &main_dir)?;
-    export::gradle(root, &manifest.unwrap_or_default())?;
-    crate::note!(
-        "resources: {} values files, {} res files ({} binary XML decoded), {} assets/libs in {:.1}s",
-        st.values,
-        st.files,
-        st.xml_decoded,
-        st.other,
         t.elapsed().as_secs_f64()
     );
+    export::gradle(root, &manifest.unwrap_or_default())?;
     crate::note!(
         "done in {:.1}s -> {}",
         start.elapsed().as_secs_f64(),
         root.display()
     );
-    Ok(())
+    match res_err {
+        Some(e) => Err(format!(
+            "resources not exported: {e} (sources and Gradle files are in {})",
+            root.display()
+        )),
+        None => Ok(()),
+    }
 }
 
 pub fn gui_cmd(a: &GuiArgs, deobf: bool) -> Result<(), String> {

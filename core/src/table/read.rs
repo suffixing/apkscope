@@ -133,42 +133,74 @@ fn utf8_string(d: &[u8], mut o: usize) -> Result<String> {
     length(d, &mut o, false)?; // in UTF-16 units
     let len = length(d, &mut o, false)?;
     let bytes = d.get(o..o + len).ok_or_else(|| past_end(o))?;
-    cesu8(bytes).ok_or_else(|| Error::resources(format!("string at {o:#x} is not UTF-8")))
+    Ok(cesu8(bytes))
 }
 
-/// UTF-8 as Android writes it: a character outside the BMP is a surrogate pair, each half
-/// encoded on its own in three bytes.
-fn cesu8(b: &[u8]) -> Option<String> {
-    if !b.contains(&0xed) {
-        return String::from_utf8(b.to_vec()).ok();
+/// UTF-8 as Android writes it. aapt2 writes standard UTF-8; the older aapt (and
+/// apkscope's own writer) write a character outside the BMP as a surrogate pair, each
+/// half encoded on its own in three bytes. Both are read, even mixed in one string.
+/// Bytes that are neither become U+FFFD instead of failing the whole table: Android
+/// reads such strings leniently too, and some apps carry them on purpose to break tools.
+pub(super) fn cesu8(b: &[u8]) -> String {
+    if let Ok(s) = std::str::from_utf8(b) {
+        return s.to_owned();
     }
+    let cont = |k: usize| {
+        b.get(k)
+            .filter(|&&x| x & 0xc0 == 0x80)
+            .map(|&x| x as u32 & 0x3f)
+    };
     let mut units = Vec::with_capacity(b.len());
     let mut i = 0;
     while i < b.len() {
+        let x = b[i] as u32;
         let (c, n) = match b[i] {
-            x @ 0..0x80 => (x as u32, 1),
-            x @ 0xc0..0xe0 => ((x as u32 & 0x1f) << 6 | (*b.get(i + 1)? as u32 & 0x3f), 2),
-            x @ 0xe0..0xf0 => (
-                (x as u32 & 0x0f) << 12
-                    | (*b.get(i + 1)? as u32 & 0x3f) << 6
-                    | (*b.get(i + 2)? as u32 & 0x3f),
+            0..0x80 => (Some(x), 1),
+            0xc0..0xe0 => (cont(i + 1).map(|y| (x & 0x1f) << 6 | y), 2),
+            0xe0..0xf0 => (
+                cont(i + 1)
+                    .zip(cont(i + 2))
+                    .map(|(y, z)| (x & 0x0f) << 12 | y << 6 | z),
                 3,
             ),
-            _ => return None,
+            0xf0..0xf8 => (
+                cont(i + 1)
+                    .zip(cont(i + 2))
+                    .zip(cont(i + 3))
+                    .map(|((y, z), w)| (x & 0x07) << 18 | y << 12 | z << 6 | w)
+                    .filter(|&c| c <= 0x10ffff),
+                4,
+            ),
+            _ => (None, 1),
         };
-        units.push(c as u16);
-        i += n;
+        match c {
+            Some(c) if c >= 0x10000 => {
+                let c = c - 0x10000;
+                units.push(0xd800 | (c >> 10) as u16);
+                units.push(0xdc00 | (c & 0x3ff) as u16);
+                i += n;
+            }
+            Some(c) => {
+                units.push(c as u16);
+                i += n;
+            }
+            // a broken sequence: one replacement character, resync on the next byte
+            None => {
+                units.push(0xfffd);
+                i += 1;
+            }
+        }
     }
-    String::from_utf16(&units).ok()
+    String::from_utf16_lossy(&units)
 }
 
+/// UTF-16 units as stored; an unpaired surrogate becomes U+FFFD (see [`cesu8`]).
 fn utf16_string(d: &[u8], mut o: usize) -> Result<String> {
     let len = length(d, &mut o, true)?;
     let units = (0..len)
         .map(|k| u16_at(d, o + k * 2))
         .collect::<Result<Vec<_>>>()?;
-    String::from_utf16(&units)
-        .map_err(|_| Error::resources(format!("string at {o:#x} is not UTF-16")))
+    Ok(String::from_utf16_lossy(&units))
 }
 
 fn package(d: &[u8], at: usize) -> Result<Package> {

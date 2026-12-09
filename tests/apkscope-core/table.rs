@@ -154,3 +154,53 @@ fn tables_round_trip() {
     }
     println!("{checked} tables written back unchanged");
 }
+
+/// aapt2 / apktool write a character outside the BMP as 4-byte UTF-8; Hangul syllables
+/// U+D000..U+D7FF start with the byte 0xED, which once sent such a string down the
+/// surrogate-pair path and failed the whole table ("string ... is not UTF-8").
+#[test]
+fn utf8_strings_with_hangul_and_emoji() {
+    let s = "%1$s 님이 수락했어요 😀";
+    assert_eq!(read::cesu8(s.as_bytes()), s);
+}
+
+/// The older aapt's form: each surrogate half encoded on its own in three bytes, also
+/// next to Hangul, and mixed with the 4-byte form in one string.
+#[test]
+fn cesu8_surrogate_pairs() {
+    let mut b = "님 ".as_bytes().to_vec();
+    b.extend_from_slice(&[0xed, 0xa0, 0xbd, 0xed, 0xb8, 0x80]); // U+1F600 as two halves
+    b.extend_from_slice(" 😀".as_bytes());
+    assert_eq!(read::cesu8(&b), "님 😀 😀");
+}
+
+/// Bytes that are neither form become U+FFFD instead of an error: one broken string
+/// must not make every resource unreadable.
+#[test]
+fn broken_utf8_strings_read_lossily() {
+    assert_eq!(read::cesu8(b"ab\xffcd"), "ab\u{fffd}cd");
+    // cut short: the lead byte, then the stray continuation byte
+    assert_eq!(read::cesu8(b"ab\xed\x95"), "ab\u{fffd}\u{fffd}");
+    assert_eq!(read::cesu8(&[0xed, 0xa0, 0xbd, b'x']), "\u{fffd}x"); // lone high half
+}
+
+/// A table whose UTF-8 pool holds a character outside the BMP as plain 4-byte UTF-8
+/// (aapt2 / apktool) reads back to the same string.
+#[test]
+fn reads_pool_with_4_byte_utf8() {
+    let mut t = sample(true);
+    t.strings.strings[0] = "😀".to_string();
+    let mut bytes = write(&t);
+    // the writer stores it as two 3-byte surrogate halves: [units 2][bytes 6][6 bytes][0];
+    // rewrite them in place as 4-byte UTF-8 (the two spare bytes stay NUL)
+    let cesu = [0xed, 0xa0, 0xbd, 0xed, 0xb8, 0x80];
+    let at = bytes
+        .windows(6)
+        .position(|w| w == cesu)
+        .expect("pair written");
+    assert_eq!(bytes[at - 1], 6);
+    bytes[at - 1] = 4;
+    bytes[at..at + 6].copy_from_slice(&[0xf0, 0x9f, 0x98, 0x80, 0, 0]);
+    let back = read(&bytes).unwrap_or_else(|e| panic!("{}", e.report()));
+    assert_eq!(back.strings.strings[0], "😀");
+}
