@@ -18,7 +18,7 @@ name: release
 # CLI + MCP server for servers, containers and Alpine (no viewer there: a
 # fully static binary cannot dlopen() the desktop's X11/Wayland/GL stack, and
 # the binary says so when asked). Windows ships the viewer exe per arch, macOS
-# both arches of the CLI + MCP build. The lint job gates the matrix so a broken
+# the viewer build for both arches. The lint job gates the matrix so a broken
 # build wastes no compute.
 #
 # Version prerelease tags ("-" in the name, e.g. v0.9.1-rc.1) publish as
@@ -71,11 +71,11 @@ jobs:
         with:
           components: rustfmt, clippy
       - run: cargo fmt --all -- --check
-      # CLI + MCP server only — the macOS release build
+      # CLI + MCP server only — the Linux musl release build
       - run: cargo check --release --no-default-features
-      # the default-feature build — what Linux and Windows releases ship
-      # (viewer + CLI + MCP server in one binary); compiles with no system GUI
-      # packages, since the desktop's X11/Wayland/GL are dlopen()'d at runtime
+      # the default-feature build — what the glibc Linux, Windows and macOS
+      # releases ship (viewer + CLI + MCP server in one binary); compiles with no
+      # system GUI packages, since the desktop's X11/Wayland/GL are dlopen()'d at runtime
       - run: cargo check --release
       - run: cargo clippy --release --no-default-features -- -D warnings
 
@@ -142,8 +142,9 @@ jobs:
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
       # arm64 build is native; x86_64 cross-compiles with the Apple toolchain
-      - run: cargo build --release --no-default-features --target aarch64-apple-darwin
-      - run: cargo build --release --no-default-features --target x86_64-apple-darwin
+      # the viewer build, like Windows and glibc Linux: viewer + CLI + MCP server
+      - run: cargo build --release --target aarch64-apple-darwin
+      - run: cargo build --release --target x86_64-apple-darwin
       - run: |
           mkdir -p dist
           cp target/aarch64-apple-darwin/release/apkscope dist/apkscope_macos_aarch64

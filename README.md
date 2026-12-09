@@ -236,14 +236,16 @@ irm https://raw.githubusercontent.com/suffixing/apkscope/main/scripts/install.ps
 Or grab a binary straight from [Releases](https://github.com/suffixing/apkscope/releases):
 
 - `apkscope_windows_x86_64.exe` / `apkscope_windows_aarch64.exe` / `apkscope_linux_x86_64` /
-  `apkscope_linux_aarch64` — one binary with the viewer, the CLI and the MCP server. On Linux also
-  packaged as `apkscope_<version>_<arch>.deb` (Debian/Ubuntu) and `apkscope-<version>-<arch>.AppImage`
-  (any distro); those binaries are glibc builds from Ubuntu 24.04, so they need glibc 2.39+.
+  `apkscope_linux_aarch64` / `apkscope_macos_aarch64` / `apkscope_macos_x86_64` — one binary with
+  the viewer, the CLI and the MCP server. On Linux also packaged as `apkscope_<version>_<arch>.deb`
+  (Debian/Ubuntu) and `apkscope-<version>-<arch>.AppImage` (any distro); the Linux binaries are
+  glibc builds from Ubuntu 24.04, so they need glibc 2.39+.
 - `apkscope_linux_musl_x86_64` / `apkscope_linux_musl_aarch64` — the fully static CLI + MCP
   server for servers, containers and musl distros (Alpine); runs on any glibc distro too.
   No viewer: a fully static binary cannot load the desktop's X11/Wayland/GL libraries —
   ask it for the gui and it says exactly that.
-- `apkscope_macos_*` — CLI + MCP server; on macOS, build the viewer from source:
+
+To build from source:
 
 ```bash
 cargo build --release                          # viewer + CLI + MCP server

@@ -140,13 +140,10 @@ jobs:
           shared-key: build-${{ matrix.os }}
           cache-on-failure: true
       - run: cargo test --release --no-default-features
-      # build what the release ships: macOS the CLI + MCP server, Linux and
-      # Windows the viewer build — one binary with the GUI, the CLI and the
-      # MCP server, exactly the binaries the release attaches
-      - if: matrix.os == 'macos-latest'
-        run: cargo build --release --no-default-features
-      - if: matrix.os != 'macos-latest'
-        run: cargo build --release
+      # build what the release ships: the viewer build on every OS — one
+      # binary with the GUI, the CLI and the MCP server, exactly the binaries
+      # the release attaches
+      - run: cargo build --release
       - uses: actions/upload-artifact@v7
         with:
           name: apkscope-${{ matrix.name }}

@@ -167,8 +167,8 @@ IDs are the keys of the manifest's `assets` map:
 | `linux-aarch64-musl` | `apkscope_linux_musl_aarch64` | CLI + MCP; no viewer |
 | `windows-x86_64` | `apkscope_windows_x86_64.exe` | Viewer + CLI + MCP |
 | `windows-aarch64` | `apkscope_windows_aarch64.exe` | Viewer + CLI + MCP |
-| `macos-aarch64` | `apkscope_macos_aarch64` | CLI + MCP |
-| `macos-x86_64` | `apkscope_macos_x86_64` | CLI + MCP |
+| `macos-aarch64` | `apkscope_macos_aarch64` | viewer + CLI + MCP |
+| `macos-x86_64` | `apkscope_macos_x86_64` | viewer + CLI + MCP |
 
 The musl builds know themselves at compile time (`target_env`), so the musl
 binary selects its musl asset directly; a glibc build's gnu/musl choice uses
