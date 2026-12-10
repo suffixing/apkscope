@@ -54,15 +54,67 @@ impl Document {
     }
 
     /// An attribute's value as text: the string it was written as, a framework constant
-    /// (`match_parent`, `center`), or its typed value.
+    /// (`match_parent`, `center`), or its typed value. A string an attribute holds is
+    /// escaped the way aapt2 writes it: `\`, newlines and tabs it would read as escapes.
     pub(crate) fn attribute_value(&self, a: &Attribute, name: &str, names: &Names) -> String {
         if a.raw != NONE {
-            return self.string(a.raw).to_owned();
+            return escape_attr(self.string(a.raw));
         }
         let local = name.rsplit(':').next().unwrap_or(name);
-        framework_constant(local, a.value)
-            .unwrap_or_else(|| format_value(a.value, &self.strings.strings, names))
+        framework_constant(local, a.value).unwrap_or_else(|| {
+            let value = format_value(a.value, &self.strings.strings, names);
+            if a.value.ty == Value::STRING {
+                escape_attr(&value)
+            } else {
+                value
+            }
+        })
     }
+}
+
+/// A string an attribute holds, as aapt2 writes it: every escape it reads is in the text,
+/// so a `\` is doubled, and a newline or a tab - which XML collapses to a space in an
+/// attribute - is the escape that stands for them.
+fn escape_attr(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push_str("\\t"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// What aapt2 reads an attribute's string as: `\n` and `\t` are the characters, `\uXXXX`
+/// is its number, and a backslash before any other character only escapes the backslash.
+fn unescape_attr(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => out.push('\n'),
+            Some('t') => out.push('\t'),
+            Some('u') => {
+                let hex: String = chars.by_ref().take(4).collect();
+                if let Some(c) = u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32) {
+                    out.push(c);
+                } else {
+                    out.push('u');
+                    out.push_str(&hex);
+                }
+            }
+            Some(c) => out.push(c),
+            None => out.push('\\'),
+        }
+    }
+    out
 }
 
 /// The document as text.
@@ -299,6 +351,10 @@ impl Builder<'_> {
         if !string && let Some(v) = framework_constant_value(local, text) {
             return Ok((NONE, v));
         }
+        // aapt2 reads a `\` in an attribute as the start of an escape; the string it stores
+        // is what the escapes say, so read them out before interning the text
+        let unescaped = unescape_attr(text);
+        let text: &str = &unescaped;
         let mut raw = NONE;
         let v = if string {
             let i = self.string(text);
@@ -634,3 +690,7 @@ pub fn apply(doc: &Document, text: &str, names: &Names) -> Result<Document> {
     b.element(original.as_ref(), &root, &[])?;
     Ok(b.finish())
 }
+
+#[cfg(test)]
+#[path = "../../../tests/apkscope-core/xml_text.rs"]
+mod tests;
