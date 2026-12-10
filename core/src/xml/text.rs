@@ -54,14 +54,19 @@ impl Document {
     }
 
     /// An attribute's value as text: the string it was written as, a framework constant
-    /// (`match_parent`, `center`), or its typed value.
+    /// (`match_parent`, `center`, `singleTask`), or its typed value. Only the `android:`
+    /// namespace names framework constants; an app attribute of the same local name has
+    /// a value of its own.
     pub(crate) fn attribute_value(&self, a: &Attribute, name: &str, names: &Names) -> String {
         if a.raw != NONE {
             return self.string(a.raw).to_owned();
         }
         let local = name.rsplit(':').next().unwrap_or(name);
-        framework_constant(local, a.value)
-            .unwrap_or_else(|| format_value(a.value, &self.strings.strings, names))
+        let android = a.ns == NONE || self.string(a.ns) == ANDROID_NS;
+        if android && let Some(named) = framework_constant(local, a.value) {
+            return named;
+        }
+        format_value(a.value, &self.strings.strings, names)
     }
 }
 
@@ -293,10 +298,20 @@ impl Builder<'_> {
     }
 
     /// A value for attribute `name` as text: a framework constant, or a typed value; a string
-    /// is kept as written too.
-    fn value(&mut self, name: &str, text: &str, string: bool) -> Result<(u32, Value)> {
+    /// is kept as written too. `android` says the attribute is in the framework's namespace,
+    /// the only one whose names stand for numbers.
+    fn value(
+        &mut self,
+        name: &str,
+        android: bool,
+        text: &str,
+        string: bool,
+    ) -> Result<(u32, Value)> {
         let local = name.rsplit(':').next().unwrap_or(name);
-        if !string && let Some(v) = framework_constant_value(local, text) {
+        if !string
+            && android
+            && let Some(v) = framework_constant_value(local, text)
+        {
             return Ok((NONE, v));
         }
         let mut raw = NONE;
@@ -391,7 +406,8 @@ impl Builder<'_> {
                         attrs.push((a.clone(), self.doc.ids.get(a.name as usize).copied()));
                     } else {
                         changed = true;
-                        let (raw, value) = self.value(k, v, a.raw != NONE)?;
+                        let android = a.ns == NONE || self.doc.string(a.ns) == ANDROID_NS;
+                        let (raw, value) = self.value(k, android, v, a.raw != NONE)?;
                         attrs.push((
                             Attribute {
                                 raw,
@@ -437,8 +453,9 @@ impl Builder<'_> {
                         Some(id) => self.named(local, id),
                         None => self.string(local),
                     };
-                    let ns = uri.map_or(NONE, |u| self.string(&u));
-                    let (raw, value) = self.value(k, v, false)?;
+                    let ns = uri.as_ref().map_or(NONE, |u| self.string(u));
+                    let (raw, value) =
+                        self.value(k, uri.as_deref() == Some(ANDROID_NS), v, false)?;
                     attrs.push((
                         Attribute {
                             ns,

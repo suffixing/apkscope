@@ -4,7 +4,7 @@
 //! style spans.
 
 use crate::markup::{Element, Node, parse_xml};
-use crate::res::{self, Names};
+use crate::res::{self, Names, framework_constant, framework_constant_value};
 use crate::table::{EntryValue, Package, Span, StringPool, Table, Value};
 use crate::{Error, Result};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -481,10 +481,25 @@ fn value(
                     None if attr.contains('/') => index.resolve(attr, "attr")?,
                     None => index.resolve(&format!("attr/{attr}"), "attr")?,
                 };
-                map.push((
-                    key,
-                    simple(&item.text(), "", orig_map.get(&key).copied(), pool, item)?,
-                ));
+                // a framework attribute the framework resolves by name: `adjustResize`;
+                // what the original already says stays as it was: its type holds bits the
+                // text does not
+                let v = match attr.strip_prefix("android:") {
+                    Some(a) => match framework_constant_value(a, item.text().trim()) {
+                        Some(parsed) => match orig_map.get(&key).copied() {
+                            Some(o)
+                                if framework_constant(a, o)
+                                    .is_some_and(|n| n == item.text().trim()) =>
+                            {
+                                o
+                            }
+                            _ => parsed,
+                        },
+                        None => simple(&item.text(), "", orig_map.get(&key).copied(), pool, item)?,
+                    },
+                    None => simple(&item.text(), "", orig_map.get(&key).copied(), pool, item)?,
+                };
+                map.push((key, v));
             }
             complex(parent, map)
         }

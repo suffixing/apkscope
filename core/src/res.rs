@@ -346,7 +346,8 @@ pub fn decode_xml(d: &[u8], names: Option<&Names>) -> R<String> {
 }
 
 /// Named constants of common framework attributes (`-2` -> `wrap_content`, `0x11` -> `center`).
-/// The named values of common framework attributes that are enums.
+/// The named values of common framework attributes that are enums. The framework resolves
+/// these by name when a manifest or layout is compiled, so the values are the AOSP ones.
 fn framework_enum(attr: &str) -> Option<&'static [(u32, &'static str)]> {
     Some(match attr {
         "layout_width" | "layout_height" => {
@@ -354,6 +355,110 @@ fn framework_enum(attr: &str) -> Option<&'static [(u32, &'static str)]> {
         }
         "orientation" => &[(0, "horizontal"), (1, "vertical")],
         "visibility" => &[(0, "visible"), (1, "invisible"), (2, "gone")],
+        // the manifest
+        "installLocation" => &[(0, "auto"), (1, "internalOnly"), (2, "preferExternal")],
+        "launchMode" => &[
+            (0, "standard"),
+            (1, "singleTop"),
+            (2, "singleTask"),
+            (3, "singleInstance"),
+            (4, "singleInstancePerTask"),
+        ],
+        "screenOrientation" => &[
+            (0, "landscape"),
+            (1, "portrait"),
+            (2, "user"),
+            (3, "behind"),
+            (4, "sensor"),
+            (5, "nosensor"),
+            (6, "sensorLandscape"),
+            (7, "sensorPortrait"),
+            (8, "reverseLandscape"),
+            (9, "reversePortrait"),
+            (10, "fullSensor"),
+            (11, "userLandscape"),
+            (12, "userPortrait"),
+            (13, "fullUser"),
+            (14, "locked"),
+            (0xffffffff, "unspecified"),
+        ],
+        "overScrollMode" => &[(0, "always"), (1, "ifContentScrolls"), (2, "never")],
+        "layoutDirection" => &[(0, "ltr"), (1, "rtl"), (2, "inherit"), (3, "locale")],
+        "textDirection" => &[
+            (0, "inherit"),
+            (1, "firstStrong"),
+            (2, "anyRtl"),
+            (3, "ltr"),
+            (4, "rtl"),
+            (5, "locale"),
+            (6, "firstStrongLtr"),
+            (7, "firstStrongRtl"),
+        ],
+        "textAlignment" => &[
+            (0, "inherit"),
+            (1, "gravity"),
+            (2, "textStart"),
+            (3, "textEnd"),
+            (4, "center"),
+            (5, "viewStart"),
+            (6, "viewEnd"),
+        ],
+        "importantForAccessibility" => {
+            &[(0, "auto"), (1, "yes"), (2, "no"), (4, "noHideDescendants")]
+        }
+        "importantForAutofill" => &[
+            (0, "auto"),
+            (1, "yes"),
+            (2, "no"),
+            (4, "yesExcludeDescendants"),
+            (8, "noExcludeDescendants"),
+        ],
+        "descendantFocusability" => &[
+            (0, "beforeDescendants"),
+            (1, "afterDescendants"),
+            (2, "blocksDescendants"),
+        ],
+        "scrollbarStyle" => &[
+            (0, "insideOverlay"),
+            (0x1000000, "insideInset"),
+            (0x2000000, "outsideOverlay"),
+            (0x3000000, "outsideInset"),
+        ],
+        "layerType" => &[(0, "none"), (1, "software"), (2, "hardware")],
+        "drawingCacheQuality" => &[(0, "auto"), (1, "low"), (2, "high")],
+        "layoutMode" => &[(0, "clipBounds"), (1, "opticalBounds")],
+        "bufferType" => &[(0, "normal"), (1, "spannable"), (2, "editable")],
+        "autoSizeTextType" => &[(0, "none"), (1, "uniform")],
+        "capitalize" => &[
+            (0, "none"),
+            (1, "sentences"),
+            (2, "words"),
+            (3, "characters"),
+        ],
+        // animations and graphics
+        "valueType" => &[
+            (0, "floatType"),
+            (1, "intType"),
+            (2, "pathType"),
+            (3, "colorType"),
+        ],
+        "shape" => &[
+            (0, "rectangle"),
+            (1, "oval"),
+            (2, "line"),
+            (3, "ring"),
+            (4, "arc"),
+        ],
+        "ordering" => &[(0, "together"), (1, "sequentially")],
+        "strokeLineCap" => &[(0, "butt"), (1, "round"), (2, "square")],
+        "strokeLineJoin" => &[(0, "miter"), (1, "round"), (2, "bevel")],
+        "menuCategory" => &[
+            (0x10000, "container"),
+            (0x20000, "system"),
+            (0x30000, "secondary"),
+            (0x40000, "alternative"),
+        ],
+        "fillType" => &[(0, "nonZero"), (1, "evenOdd")],
         "textStyle" => &[
             (0, "normal"),
             (1, "bold"),
@@ -377,6 +482,161 @@ fn framework_enum(attr: &str) -> Option<&'static [(u32, &'static str)]> {
 
 fn is_gravity(attr: &str) -> bool {
     matches!(attr, "gravity" | "layout_gravity" | "foregroundGravity")
+}
+
+/// The named values of common framework attributes that are flags: the `|` of the names makes
+/// the value, as the framework compiles them. `windowSoftInputMode`'s `stateAlwaysHidden`
+/// covers `stateHidden` with `stateUnchanged`, so names that name the value together are the
+/// ones that spell it.
+fn framework_flags(attr: &str) -> Option<&'static [(u32, &'static str)]> {
+    Some(match attr {
+        // the manifest
+        "configChanges" => &[
+            (0x00000001, "mcc"),
+            (0x00000002, "mnc"),
+            (0x00000004, "locale"),
+            (0x00000008, "touchscreen"),
+            (0x00000010, "keyboard"),
+            (0x00000020, "keyboardHidden"),
+            (0x00000040, "navigation"),
+            (0x00000080, "orientation"),
+            (0x00000100, "screenLayout"),
+            (0x00000200, "uiMode"),
+            (0x00000400, "screenSize"),
+            (0x00000800, "smallestScreenSize"),
+            (0x00001000, "density"),
+            (0x00002000, "layoutDirection"),
+            (0x00004000, "colorMode"),
+            (0x00008000, "grammaticalGender"),
+            (0x08000000, "resourcesUnused"),
+            (0x10000000, "fontWeightAdjustment"),
+            (0x40000000, "fontScale"),
+            (0x80000000, "assetsPaths"),
+        ],
+        "windowSoftInputMode" => &[
+            (0x00, "stateUnspecified"),
+            (0x00, "adjustUnspecified"),
+            (0x01, "stateUnchanged"),
+            (0x02, "stateHidden"),
+            (0x03, "stateAlwaysHidden"),
+            (0x04, "stateVisible"),
+            (0x05, "stateAlwaysVisible"),
+            (0x10, "adjustResize"),
+            (0x20, "adjustPan"),
+            (0x30, "adjustNothing"),
+        ],
+        "protectionLevel" => &[
+            (0x00000000, "normal"),
+            (0x00000001, "dangerous"),
+            (0x00000002, "signature"),
+            (0x00000003, "signatureOrSystem"),
+            (0x00000004, "internal"),
+            (0x00000010, "privileged"),
+            (0x00000010, "system"),
+            (0x00000020, "development"),
+            (0x00000040, "appop"),
+            (0x00000080, "pre23"),
+            (0x00000100, "installer"),
+            (0x00000200, "verifier"),
+            (0x00000400, "preinstalled"),
+            (0x00000800, "setup"),
+            (0x00001000, "instant"),
+            (0x00002000, "runtime"),
+            (0x00004000, "oem"),
+            (0x00008000, "vendorPrivileged"),
+            (0x00010000, "textClassifier"),
+            (0x00080000, "configurator"),
+            (0x00100000, "incidentReportApprover"),
+            (0x00200000, "appPredictor"),
+            (0x00400000, "module"),
+            (0x00800000, "companion"),
+            (0x01000000, "retailDemo"),
+            (0x02000000, "recents"),
+            (0x04000000, "role"),
+            (0x08000000, "knownSigner"),
+        ],
+        "foregroundServiceType" => &[
+            (0x0001, "dataSync"),
+            (0x0002, "mediaPlayback"),
+            (0x0004, "phoneCall"),
+            (0x0008, "location"),
+            (0x0010, "connectedDevice"),
+            (0x0020, "mediaProjection"),
+            (0x0040, "camera"),
+            (0x0080, "microphone"),
+            (0x0100, "health"),
+            (0x0200, "remoteMessaging"),
+            (0x0400, "systemExempted"),
+            (0x0800, "shortService"),
+            (0x2000, "mediaProcessing"),
+            (0x40000000, "specialUse"),
+        ],
+        // widgets
+        "inputType" => &[
+            (0x00000000, "none"),
+            (0x00000001, "text"),
+            (0x00000002, "number"),
+            (0x00000003, "phone"),
+            (0x00000004, "datetime"),
+            (0x00000011, "textUri"),
+            (0x00000012, "numberPassword"),
+            (0x00000014, "date"),
+            (0x00000021, "textEmailAddress"),
+            (0x00000024, "time"),
+            (0x00000031, "textEmailSubject"),
+            (0x00000041, "textShortMessage"),
+            (0x00000051, "textLongMessage"),
+            (0x00000061, "textPersonName"),
+            (0x00000071, "textPostalAddress"),
+            (0x00000081, "textPassword"),
+            (0x00000091, "textVisiblePassword"),
+            (0x000000a1, "textWebEditText"),
+            (0x000000b1, "textFilter"),
+            (0x000000c1, "textPhonetic"),
+            (0x000000d1, "textWebEmailAddress"),
+            (0x000000e1, "textWebPassword"),
+            (0x00001001, "textCapCharacters"),
+            (0x00001002, "numberSigned"),
+            (0x00002001, "textCapWords"),
+            (0x00002002, "numberDecimal"),
+            (0x00004001, "textCapSentences"),
+            (0x00008001, "textAutoCorrect"),
+            (0x00010001, "textAutoComplete"),
+            (0x00020001, "textMultiLine"),
+            (0x00040001, "textImeMultiLine"),
+            (0x00080001, "textNoSuggestions"),
+            (0x00100001, "textEnableTextConversionSuggestions"),
+        ],
+        "imeOptions" => &[
+            (0x00000000, "actionUnspecified"),
+            (0x00000000, "normal"),
+            (0x00000001, "actionNone"),
+            (0x00000002, "actionGo"),
+            (0x00000003, "actionSearch"),
+            (0x00000004, "actionSend"),
+            (0x00000005, "actionNext"),
+            (0x00000006, "actionDone"),
+            (0x00000007, "actionPrevious"),
+            (0x01000000, "flagNoPersonalizedLearning"),
+            (0x02000000, "flagNoFullscreen"),
+            (0x04000000, "flagNavigatePrevious"),
+            (0x08000000, "flagNavigateNext"),
+            (0x10000000, "flagNoExtractUi"),
+            (0x20000000, "flagNoAccessoryAction"),
+            (0x40000000, "flagNoEnterAction"),
+            (0x80000000, "flagForceAscii"),
+        ],
+        "numeric" => &[(0x01, "integer"), (0x03, "signed"), (0x05, "decimal")],
+        "scrollbars" => &[(0x00, "none"), (0x100, "horizontal"), (0x200, "vertical")],
+        "fadingEdge" => &[(0x00, "none"), (0x1000, "horizontal"), (0x2000, "vertical")],
+        "persistentDrawingCache" => &[
+            (0x00, "none"),
+            (0x01, "animation"),
+            (0x02, "scrolling"),
+            (0x03, "all"),
+        ],
+        _ => return None,
+    })
 }
 
 /// Gravity's flags by name, as `android.view.Gravity` has them.
@@ -405,10 +665,49 @@ pub(crate) fn framework_constant(attr: &str, Value { ty, data }: Value) -> Optio
     if is_gravity(attr) {
         return Some(gravity(data));
     }
+    if let Some(f) = framework_flags(attr) {
+        return flag_names(f, data);
+    }
     framework_enum(attr)?
         .iter()
         .find(|e| e.0 == data)
         .map(|e| e.1.to_string())
+}
+
+/// The flags as the names that spell exactly them. Every name whose bits the value has is
+/// taken, then the ones the others already cover are out: `textPassword|textMultiLine`,
+/// not `text|textPassword|textMultiLine`. `None` when names cannot say the value: it stays
+/// the number it was.
+fn flag_names(flags: &[(u32, &str)], data: u32) -> Option<String> {
+    if data == 0 {
+        return flags.first().map(|(_, n)| n.to_string());
+    }
+    let mut out: Vec<(u32, &str)> = flags
+        .iter()
+        .filter(|(v, _)| *v != 0 && data & v == *v)
+        .copied()
+        .collect();
+    if out.iter().fold(0, |a, (v, _)| a | v) != data {
+        return None; // bits no name covers
+    }
+    // names can share bits (`textPassword` and `text` both name the class bit), so a name
+    // the rest already cover goes, one at a time: two can cover each other, but not both
+    let mut i = 0;
+    while i < out.len() {
+        let rest = out
+            .iter()
+            .enumerate()
+            .filter(|(j, _)| *j != i)
+            .fold(0, |a, (_, (v, _))| a | v);
+        if rest == data {
+            out.remove(i);
+        } else {
+            i += 1;
+        }
+    }
+    out.sort_by_key(|(v, _)| *v);
+    let names: Vec<&str> = out.iter().map(|(_, n)| *n).collect();
+    Some(names.join("|"))
 }
 
 /// The value a framework constant names: `wrap_content`, `center_vertical|start`.
@@ -417,6 +716,16 @@ pub(crate) fn framework_constant_value(attr: &str, text: &str) -> Option<Value> 
         let mut data = 0;
         for f in text.split('|') {
             data |= GRAVITY.iter().find(|g| g.0 == f.trim())?.1;
+        }
+        return Some(Value {
+            ty: Value::INT_HEX,
+            data,
+        });
+    }
+    if let Some(f) = framework_flags(attr) {
+        let mut data = 0;
+        for name in text.split('|') {
+            data |= f.iter().find(|(_, n)| *n == name.trim())?.0;
         }
         return Some(Value {
             ty: Value::INT_HEX,
@@ -697,11 +1006,16 @@ pub fn values_file(t: &Table, names: &Names, chunks: &[usize]) -> String {
                                 // style items name the attribute bare: `colorPrimary`, `android:windowBackground`
                                 let an = an.replacen("?android:attr/", "android:", 1);
                                 let an = an.trim_start_matches("?attr/").trim_start_matches('?');
+                                // a framework attribute the framework resolves by name: `adjustResize`
+                                let body = an
+                                    .strip_prefix("android:")
+                                    .and_then(|a| framework_constant(a, *v))
+                                    .unwrap_or_else(|| text(*v));
                                 let _ = writeln!(
                                     s,
                                     "        <item name=\"{}\">{}</item>",
                                     xml_escape(an),
-                                    text(*v)
+                                    body
                                 );
                             }
                             s += "    </style>";

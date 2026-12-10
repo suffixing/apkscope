@@ -87,6 +87,88 @@ fn framework_constants() {
 }
 
 #[test]
+fn framework_enum_and_flag_constants() {
+    let dec = |ty: u8, data: u32| Value { ty, data };
+    // the manifest's enums, as aapt2's error messages list them
+    assert_eq!(
+        framework_constant("installLocation", dec(0x10, 0)).as_deref(),
+        Some("auto")
+    );
+    assert_eq!(
+        framework_constant("launchMode", dec(0x10, 2)).as_deref(),
+        Some("singleTask")
+    );
+    assert_eq!(
+        framework_constant("screenOrientation", dec(0x10, 6)).as_deref(),
+        Some("sensorLandscape")
+    );
+    assert_eq!(
+        framework_constant("importantForAccessibility", dec(0x10, 2)).as_deref(),
+        Some("no")
+    );
+    // flags: a name that says more than the names it covers wins, and bits no name covers stay
+    // a number
+    assert_eq!(
+        framework_constant("windowSoftInputMode", dec(0x11, 0x03)).as_deref(),
+        Some("stateAlwaysHidden")
+    );
+    assert_eq!(
+        framework_constant("windowSoftInputMode", dec(0x11, 0x12)).as_deref(),
+        Some("stateHidden|adjustResize")
+    );
+    assert_eq!(
+        framework_constant("configChanges", dec(0x11, 0x1ff0)).as_deref(),
+        Some(
+            "keyboard|keyboardHidden|navigation|orientation|screenLayout|uiMode|screenSize|smallestScreenSize|density"
+        )
+    );
+    assert_eq!(
+        framework_constant("configChanges", dec(0x11, 0x201ff0)).as_deref(),
+        None // 0x02000000 is no change the framework names
+    );
+    // names can share bits: the ones the others cover go, and what is left spells the value
+    assert_eq!(
+        framework_constant("windowSoftInputMode", dec(0x11, 0x03)).as_deref(),
+        Some("stateAlwaysHidden")
+    );
+    assert_eq!(
+        framework_constant("inputType", dec(0x11, 0x00020081)).as_deref(),
+        Some("textPassword|textMultiLine")
+    );
+    assert_eq!(
+        framework_constant("inputType", dec(0x11, 0x00090001)).as_deref(),
+        Some("textAutoComplete|textNoSuggestions")
+    );
+    // an attribute of the app's own with the same name as a framework one is not one
+    assert_eq!(framework_constant("appattr", dec(0x10, 2)), None);
+    // and back: what a name stands for, flags an `|` at a time
+    assert_eq!(
+        framework_constant_value("launchMode", "singleTask"),
+        Some(dec(0x10, 2))
+    );
+    assert_eq!(
+        framework_constant_value("windowSoftInputMode", "stateAlwaysHidden"),
+        Some(dec(0x11, 0x03))
+    );
+    assert_eq!(
+        framework_constant_value("configChanges", "keyboardHidden|orientation|screenSize"),
+        Some(dec(0x11, 0x4a0))
+    );
+    assert_eq!(
+        framework_constant_value("imeOptions", "actionNext|flagNoFullscreen"),
+        Some(dec(0x11, 0x02000005))
+    );
+    assert_eq!(
+        framework_constant_value("launchMode", "singleTask|singleTop"),
+        None
+    );
+    assert_eq!(
+        framework_constant_value("inputType", "textNoSuggestions"),
+        Some(dec(0x11, 0x00080001))
+    );
+}
+
+#[test]
 fn utf8_pool() {
     // pool header (28 bytes) + 1 offset + "hi"
     let mut d = vec![0u8; 28];
