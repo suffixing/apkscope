@@ -1,6 +1,16 @@
 use super::*;
 use crate::table::{self, Chunk, config};
 
+#[test]
+fn id_element_names_a_resource() {
+    // apktool writes `<id name="x"/>`; aapt2 accepts it as `<item type="id" name="x"/>`
+    let e = parse_xml("<resources><id name=\"ALT\" /></resources>").unwrap();
+    let r = resource(e.elements().next().unwrap())
+        .unwrap()
+        .expect("names one");
+    assert_eq!((r.ty.as_str(), r.name.as_str()), ("id", "ALT"));
+}
+
 /// The first entries in which two tables of the same shape differ.
 fn differences(a: &Table, b: &Table) -> Vec<String> {
     let mut out = vec![];

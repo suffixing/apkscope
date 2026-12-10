@@ -344,7 +344,7 @@ struct Resource<'a> {
 fn resource(e: &Element) -> Result<Option<Resource<'_>>> {
     let ty = match e.name.as_str() {
         "string" | "bool" | "integer" | "color" | "dimen" | "fraction" | "style" | "attr"
-        | "plurals" => e.name.clone(),
+        | "plurals" | "id" => e.name.clone(),
         "string-array" | "integer-array" | "array" => "array".into(),
         "drawable" => "drawable".into(),
         "item" => e
