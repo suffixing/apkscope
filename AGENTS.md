@@ -47,11 +47,14 @@ cargo bench --no-default-features -- --pr <N> --apk <apk>
 - `tests/`: unit tests, wired in with `#[cfg(test)] #[path = "..."] mod tests;` (see `tests/README.md`)
 - `benches/`: the `cargo bench` target: builds `--compare` refs into worktrees, fetches
   `--pr` merge refs, takes `--bin` binaries as given, races `--tool` columns, prints
-  the PR table; `--hash` diffs output across columns (`BENCHMARKS.md` documents it).
+  the PR table — cells as `time ± noise` with a Δ column judging each other column
+  against the first (`within noise` while the runs' spans overlap, else `faster`/
+  `slower`); `--hash` diffs output across columns (`BENCHMARKS.md` documents it).
   One file per stage under `benches/bench/`, `main.rs` the pipeline: `cli` (flags), `case`
   (the case set — add a row there), `column` (refs/PRs/bins/tools → runnable binaries),
-  `exec` (one timed subprocess), `measure` (cases × columns × runs), `digest` (`--hash`),
-  `report/` (markdown, json, svg), `util`
+  `exec` (one timed subprocess), `measure` (cases × columns × runs → medians ± noise),
+  `digest` (`--hash`), `report/` (markdown, json, svg), `selftest` (`--selftest`: the
+  noise math asserted — the bench target has no `cargo test`), `util`
 - `bench/`: the measurements the bench target does not make: `asc.ps1` (per-query
   apkscope vs rust_ASC across the app set), `mcp.py` (per-call MCP latency),
   `regress.py` + `baseline.json` (decompiler quality counters), `compilecheck.py`

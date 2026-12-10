@@ -74,6 +74,13 @@ pub(crate) struct Opts {
     #[arg(long, value_name = "CLASS")]
     pub(crate) class: Option<String>,
 
+    /// assert the harness's own arithmetic — the noise halves, the `±` formatting,
+    /// the verdicts — and exit; no APK, no runs, no builds. The bench target is a
+    /// `harness = false` binary CI only compiles, never runs, so its math has no
+    /// `cargo test` to live in; this flag is that test
+    #[arg(long, hide = true)]
+    pub(crate) selftest: bool,
+
     /// cargo's own bench-mode marker, injected when `cargo bench` runs this binary:
     /// accepted and ignored so plain `cargo bench -- <flags>` works
     #[arg(long, hide = true)]

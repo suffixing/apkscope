@@ -1,6 +1,7 @@
 //! The run loops: every case against every column, `--runs` times, folded into
-//! [`Cell`] medians. This is the only place that decides what a cell records; cases
-//! and columns arrive as data, so the loop never changes when either grows.
+//! [`Cell`] medians with their noise — half the span of the runs. This is the only
+//! place that decides what a cell records; cases and columns arrive as data, so the
+//! loop never changes when either grows.
 
 use std::{
     fs,
@@ -17,6 +18,10 @@ use crate::util::slug;
 pub(crate) struct Cell {
     /// median wall time over the successful runs
     pub(crate) median_s: Option<f64>,
+    /// half the span of the successful runs' wall times — the cell's noise, printed as
+    /// the `±` beside the median. `None` when fewer than two runs succeeded: one run
+    /// says nothing about spread
+    pub(crate) noise_s: Option<f64>,
     /// median peak RSS over the successful runs, in bytes
     pub(crate) peak_rss: Option<u64>,
     /// SHA-256 of the first successful run's output (with `--hash`)
@@ -125,6 +130,7 @@ fn measure_cell(
     if !col.is_apkscope() && def.apkscope_only {
         return Cell {
             median_s: None,
+            noise_s: None,
             peak_rss: None,
             hash: None,
             err: None,
@@ -134,6 +140,7 @@ fn measure_cell(
     if def.needs_class && class.is_none() {
         return Cell {
             median_s: None,
+            noise_s: None,
             peak_rss: None,
             hash: None,
             err: None,
@@ -217,6 +224,7 @@ fn measure_cell(
     if times.is_empty() {
         return Cell {
             median_s: None,
+            noise_s: None,
             peak_rss: None,
             hash,
             err: fail,
@@ -225,6 +233,7 @@ fn measure_cell(
     }
     Cell {
         median_s: median_f64(&mut times),
+        noise_s: half_range(&times),
         peak_rss: median_u64(&mut rss),
         hash,
         err: None,
@@ -291,6 +300,21 @@ fn median_f64(v: &mut [f64]) -> Option<f64> {
     }
     v.sort_by(|a, b| a.total_cmp(b));
     Some(v[v.len() / 2])
+}
+
+/// Half the span of the runs — the noise a cell carries beside its median. Two cells'
+/// `±` added is the gap their medians may sit apart with the runs' spans still
+/// overlapping; a gap that size is noise, not a performance change (#91).
+pub(crate) fn half_range(v: &[f64]) -> Option<f64> {
+    if v.len() < 2 {
+        return None;
+    }
+    let (lo, hi) = v
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &x| {
+            (lo.min(x), hi.max(x))
+        });
+    Some((hi - lo) / 2.0)
 }
 
 fn median_u64(v: &mut [u64]) -> Option<u64> {

@@ -8,6 +8,7 @@
 //! cargo bench -- --compare main --compare HEAD --apk bench/apps/TikTok.apk
 //! cargo bench -- --pr 79 --apk Telegram.apk
 //! cargo bench -- --bin ~/bin/apkscope --bin ~/.local/bin/apkscope-pr-79 --apk Telegram.apk
+//! cargo bench -- --selftest
 //! ```
 //!
 //! The `--` matters: `--compare` is this harness's flag, not cargo's, so it goes after
@@ -18,9 +19,13 @@
 //! no build — two apkscope builds to race, e.g. an `apkscope-pr-<N>` preview from
 //! `scripts/preview-pr.sh`), and any `--tool` binaries found on PATH. Rows are the case
 //! set `BENCHMARKS.md` reports: `info`, `classes`, `strings`, `decompile` (one class),
-//! `smali` (one class), `build`, and the whole-APK row. Every cell is `time, peak RSS`,
-//! the median of `--runs` cold runs (`-q --no-cache`); times below a second print in
-//! milliseconds, above it in seconds.
+//! `smali` (one class), `build`, and the whole-APK row. Every cell is `time ± noise,
+//! peak RSS`: the median of `--runs` cold runs (`-q --no-cache`) with its noise — half
+//! the span of those runs — beside it, so a reader sees how far the runs moved; times
+//! below a second print in milliseconds, above it in seconds. With two columns or more,
+//! the Δ column judges every other column against the first: `within noise` while the
+//! medians' gap is at most the two cells' `±` (the runs' spans overlap), else `faster`
+//! or `slower` (#91: a difference inside the noise is not a difference).
 //!
 //! `--hash` adds an output-equivalence check: each run's stdout — for `build`, the
 //! rebuilt APK's entry list and CRCs — is digested with SHA-256, and when several refs
@@ -43,8 +48,9 @@
 //! bench/case.rs     the case set — one CaseDef per row; add cases here
 //! bench/column.rs   --compare/--pr/--bin/--tool → runnable Column binaries
 //! bench/exec.rs     one timed subprocess: wall time, peak RSS, stdout
-//! bench/measure.rs  cases × columns × runs → Cell medians
+//! bench/measure.rs  cases × columns × runs → Cell medians ± noise
 //! bench/digest.rs   --hash: SHA-256 digests and the cross-column comparison
+//! bench/selftest.rs --selftest: the noise math and the verdicts asserted
 //! bench/report/     the output formats: markdown, json, svg — one file each
 //! bench/util.rs     git, slugs, tails: shared plumbing
 //! ```
@@ -56,6 +62,7 @@ mod digest;
 mod exec;
 mod measure;
 mod report;
+mod selftest;
 mod util;
 
 use std::{
@@ -79,6 +86,9 @@ fn main() -> std::process::ExitCode {
 }
 
 fn run(opts: &Opts) -> Result<std::process::ExitCode, String> {
+    if opts.selftest {
+        return Ok(selftest::selftest());
+    }
     let repo = util::repo_root()?;
     let apks = resolve_apks(&repo, opts)?;
     let columns = column::build_columns(&repo, opts)?;

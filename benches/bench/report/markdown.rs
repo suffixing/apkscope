@@ -5,7 +5,7 @@ use crate::column::{ColKind, Column};
 use crate::measure::{CaseBench, Cell};
 use crate::util::machine_line;
 
-use super::{Bench, fmt_rss, fmt_time};
+use super::{Bench, fmt_rss, fmt_time_noise, verdict};
 
 pub(super) fn emit(bench: &Bench) -> Result<(), String> {
     for r in bench.results {
@@ -18,12 +18,12 @@ pub(super) fn emit(bench: &Bench) -> Result<(), String> {
                 .unwrap_or_default()
         );
         println!();
-        table(&r.cases, bench.columns, cell_text);
+        table(&r.cases, bench.columns, cell_text, bench.columns.len() > 1);
         if bench.opts.hash {
             println!();
             println!("#### Output hashes (`--hash`)");
             println!();
-            table(&r.cases, bench.columns, hash_cell_text);
+            table(&r.cases, bench.columns, hash_cell_text, false);
         }
     }
     println!();
@@ -37,10 +37,19 @@ pub(super) fn emit(bench: &Bench) -> Result<(), String> {
             .join(" · ")
     );
     println!(
-        "Median of {} runs; apkscope runs are cold (`-q --no-cache`); cells are wall time, peak \
-         RSS. The whole-APK row: `apkscope decompile <apk>` for apkscope, `<tool> <apk>` for tools.",
+        "Median of {} runs; apkscope runs are cold (`-q --no-cache`); cells are wall time ± noise \
+         (half the span of the runs, printed when a cell ran twice or more), peak RSS. \
+         The whole-APK row: `apkscope decompile <apk>` for apkscope, `<tool> <apk>` for tools.",
         bench.opts.runs
     );
+    if bench.columns.len() > 1 {
+        println!(
+            "Δ column: each other column judged against `{}` — `within noise` while the \
+             medians' gap is at most the two cells' `±` (the runs' spans overlap), else \
+             `faster`/`slower`; `noise unknown` when a side ran once.",
+            bench.columns[0].name
+        );
+    }
     // the machine the numbers came from, so pasted tables stay comparable
     println!("Measured on: {}", machine_line());
     if bench.opts.hash {
@@ -85,22 +94,29 @@ pub(super) fn emit(bench: &Bench) -> Result<(), String> {
     Ok(())
 }
 
-/// The PR-table shape: first cell empty, columns as columns, cases as rows.
-fn table(cases: &[CaseBench], columns: &[Column], cell: fn(&Cell) -> String) {
-    let heads: Vec<String> = columns.iter().map(|c| format!(" {} ", c.name)).collect();
-    println!("|  |{}|", heads.join("|"));
-    let dashes: Vec<&str> = std::iter::repeat_n(" --- ", columns.len() + 1).collect();
+/// The PR-table shape: first cell empty, columns as columns, cases as rows — and, when
+/// `judged`, the last column holding every other column's verdict against the first
+/// (`--compare`'s first ref is the baseline). The `--hash` table asks for none: a
+/// digest is equal or it is not, noise plays no part in it.
+fn table(cases: &[CaseBench], columns: &[Column], cell: fn(&Cell) -> String, judged: bool) {
+    let mut head: Vec<String> = vec![String::new()];
+    head.extend(columns.iter().map(|c| c.name.clone()));
+    if judged {
+        head.push(format!("Δ vs {}", columns[0].name));
+    }
+    println!("| {} |", head.join(" | "));
+    let dashes: Vec<&str> = std::iter::repeat_n(" --- ", head.len()).collect();
     println!("|{}|", dashes.join("|"));
     for case in cases {
         if case.cells.iter().all(|c| c.absent) {
             continue;
         }
-        let cells: Vec<String> = case
-            .cells
-            .iter()
-            .map(|c| format!(" {} ", cell(c)))
-            .collect();
-        println!("| {} |{}|", case.def.label, cells.join("|"));
+        let mut row = vec![case.def.label.to_string()];
+        row.extend(case.cells.iter().map(cell));
+        if judged {
+            row.push(case_verdict(case, columns));
+        }
+        println!("| {} |", row.join(" | "));
     }
 }
 
@@ -112,10 +128,31 @@ fn cell_text(c: &Cell) -> String {
         return one_line(&format!("FAILED ({e})"));
     }
     match (c.median_s, c.peak_rss) {
-        (Some(t), Some(r)) => format!("{}, {}", fmt_time(t), fmt_rss(r)),
-        (Some(t), None) => fmt_time(t),
+        (Some(t), Some(r)) => format!("{}, {}", fmt_time_noise(t, c.noise_s), fmt_rss(r)),
+        (Some(t), None) => fmt_time_noise(t, c.noise_s),
         (None, _) => "n/a".to_string(),
     }
+}
+
+/// The last column's cell: every non-baseline column's verdict against the first
+/// column's, separated by ` · ` and prefixed with the column name once there is more
+/// than one thing being judged.
+fn case_verdict(case: &CaseBench, columns: &[Column]) -> String {
+    let named = columns.len() > 2;
+    case.cells
+        .iter()
+        .enumerate()
+        .skip(1)
+        .map(|(i, c)| {
+            let v = verdict(&case.cells[0], c);
+            if named {
+                format!("{} {}", columns[i].name, v)
+            } else {
+                v
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" · ")
 }
 
 fn hash_cell_text(c: &Cell) -> String {
