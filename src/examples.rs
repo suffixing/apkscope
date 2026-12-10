@@ -16,6 +16,7 @@ Recipes (Class = a.b.C, member = a.b.C#field or a.b.C#method()):
   whole app as smali          apkscope smali app.apk --out-dir decoded/; (edit); apkscope build app.apk out.apk --smali decoded/
   edit resources / manifest   apkscope res app.apk decoded/; (edit); apkscope build app.apk out.apk --res decoded/
   re-sign / zipalign only     apkscope build app.apk out.apk --ks my.jks --ks-pass pass:secret
+  rebuild a split bundle      apkscope build app.xapk out.xapk --smali C.smali   (every split kept, re-signed)
   check the signature         apkscope verify out.apk      (v1, v2, v3)
   install on a device         apkscope install out.apk
   check a patch landed        apkscope diff app.apk out.apk --strings

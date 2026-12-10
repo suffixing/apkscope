@@ -214,6 +214,7 @@ Editing (no apktool, smali.jar, zipalign, apksigner needed):
                   [--res dir] [--string name[@config]=value]... [--smali edited.smali]...
                   [--key k.pk8 --cert c.crt | --ks x.jks --ks-pass pass:P | --no-sign]
                   assembles smali, zipaligns, signs (no edits = re-sign); a .jar is never signed
+                  (a .xapk/.apks/.apkm input builds a whole bundle: out .xapk, every split kept)
          apkscope verify <apk>             v1 / v2 / v3 signatures
          apkscope install <apk|xapk>       install on a device (drives adb)
 Agents:  apkscope mcp                      MCP server over stdio (see README)
@@ -864,9 +865,9 @@ pub struct SearchArgs {
 
 #[derive(Args)]
 pub struct BuildArgs {
-    /// the APK to modify (or a bundle: its base split)
+    /// the APK to modify (or a .xapk/.apks/.apkm bundle: built whole, splits kept)
     pub input: String,
-    /// where to write the result (may be the input)
+    /// where to write the result (may be the input); a bundle in needs a bundle out (.xapk...)
     #[arg(value_name = "out.apk")]
     pub output: String,
     /// add or replace an entry with a file (repeatable)

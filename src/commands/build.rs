@@ -57,6 +57,17 @@ pub fn build(a: &BuildArgs) -> Result<(), String> {
     if a.ks.is_none() && (a.ks_pass.is_some() || a.ks_key_pass.is_some() || a.ks_alias.is_some()) {
         return Err("--ks-pass, --ks-key-pass and --ks-alias go with --ks".into());
     }
+    let ext = |p: &str| {
+        std::path::Path::new(p)
+            .extension()
+            .map(|e| e.to_string_lossy().to_lowercase())
+    };
+    let bundle = ext(input).is_some_and(|e| matches!(e.as_str(), "apks" | "xapk" | "apkm"));
+    if bundle && !ext(output).is_some_and(|e| matches!(e.as_str(), "apks" | "xapk" | "apkm")) {
+        return Err(format!(
+            "{input} is a bundle of APKs: name the output .xapk, .apkm or .apks so its splits are kept"
+        ));
+    }
     let key = match (key, cert) {
         _ if jar || !sign => None,
         _ if a.ks.is_some() => {
@@ -135,16 +146,37 @@ pub fn build(a: &BuildArgs) -> Result<(), String> {
             changed.join(", ")
         );
     }
-    let size = export::write_apk(&src, &edits, std::path::Path::new(output), key.as_ref())?;
+    let (size, apks, checks) = if bundle {
+        export::write_bundle(
+            input,
+            &src,
+            &edits,
+            std::path::Path::new(output),
+            key.as_ref(),
+        )?
+    } else {
+        let size = export::write_apk(&src, &edits, std::path::Path::new(output), key.as_ref())?;
+        let checks = if key.is_some() {
+            apksign::verify(output)?
+        } else {
+            Vec::new()
+        };
+        (size, 1, checks)
+    };
     crate::note!(
-        "wrote {output} ({size} bytes, {} edits) in {:.1}s",
+        "wrote {output} ({size} bytes, {}{} edits) in {:.1}s",
+        if bundle {
+            format!("{apks} APKs, ")
+        } else {
+            String::new()
+        },
         edits.len(),
         t.elapsed().as_secs_f64()
     );
+    for l in checks {
+        crate::note!("{l}");
+    }
     if let Some(k) = &key {
-        for l in apksign::verify(output)? {
-            crate::note!("{l}");
-        }
         if let Some(c) = apkscope_core::sign::parse_cert(&k.cert) {
             crate::note!("signer: {}  (SHA-256 {})", c.subject, c.sha256);
         }
@@ -158,6 +190,10 @@ pub fn build(a: &BuildArgs) -> Result<(), String> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "../../tests/apkscope/commands_build.rs"]
+mod tests;
 
 type Tree = std::collections::BTreeMap<String, Vec<u8>>;
 

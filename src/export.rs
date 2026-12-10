@@ -319,6 +319,18 @@ pub fn write_apk(
     output: &std::path::Path,
     key: Option<&apkscope_core::apksign::Key>,
 ) -> Result<u64, String> {
+    write_signed(src, edits, output, key, needs_v1(src, edits))
+}
+
+/// [`write_apk`] with the v1 decision the caller made: a bundle's splits take the base's, as
+/// their own manifests name no minSdkVersion.
+fn write_signed(
+    src: &str,
+    edits: &apkscope_core::rebuild::Edits,
+    output: &std::path::Path,
+    key: Option<&apkscope_core::apksign::Key>,
+    v1: bool,
+) -> Result<u64, String> {
     let mut part = output.as_os_str().to_owned();
     part.push(".part");
     let part = std::path::PathBuf::from(part);
@@ -334,7 +346,7 @@ pub fn write_apk(
         let size = apkscope_core::rebuild::rebuild(src, edits, std::io::BufWriter::new(&mut file))?;
         match key {
             // Android 5-6 check only a v1 (JAR) signature: add one when the app runs there
-            Some(key) => apkscope_core::apksign::sign_with(&mut file, key, needs_v1(src, edits)),
+            Some(key) => apkscope_core::apksign::sign_with(&mut file, key, v1),
             None => Ok(size),
         }
     })();
@@ -343,4 +355,159 @@ pub fn write_apk(
     })?;
     std::fs::rename(&part, output).map_err(failed)?;
     Ok(size)
+}
+
+/// A `.xapk` / `.apks` / `.apkm` bundle built whole, the way `build` needs it: the base split
+/// (`base`, what `search::prepare` extracted) with `edits` applied, every other APK rebuilt and
+/// signed with the same key — an untouched split would keep the old signer, and
+/// `adb install-multiple` refuses a set whose signers differ — and the bundle's other files
+/// (manifest.json, icon, …) copied as they are. How many bytes the bundle is, how many APKs it
+/// holds, and one verify line per APK when it signs.
+pub fn write_bundle(
+    input: &str,
+    base: &str,
+    edits: &apkscope_core::rebuild::Edits,
+    output: &std::path::Path,
+    key: Option<&apkscope_core::apksign::Key>,
+) -> Result<(u64, usize, Vec<String>), String> {
+    let f = std::fs::File::open(input).map_err(|e| format!("{input}: {e}"))?;
+    let mut zip = zip::ZipArchive::new(f).map_err(|e| format!("{input}: {e}"))?;
+    // the base split by `prepare`'s rule: base.apk, else the largest APK inside
+    let mut base_name = String::new();
+    let mut largest = (String::new(), 0u64);
+    for i in 0..zip.len() {
+        let e = zip.by_index_raw(i).map_err(|e| format!("{input}: {e}"))?;
+        let Ok(name) = e.name() else { continue };
+        if !name.ends_with(".apk") {
+            continue;
+        }
+        if name.rsplit('/').next() == Some("base.apk") {
+            base_name = name.into_owned();
+            break;
+        }
+        if e.size() > largest.1 {
+            largest = (name.into_owned(), e.size());
+        }
+    }
+    if base_name.is_empty() {
+        base_name = largest.0;
+    }
+    if base_name.is_empty() {
+        return Err(format!("{input}: no APK inside this bundle"));
+    }
+    // the rebuilt APKs are staged in a temp dir of this one call
+    let stage = std::env::temp_dir().join(format!(
+        "apkscope-bundle-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos())
+    ));
+    std::fs::create_dir_all(&stage).map_err(|e| format!("{}: {e}", stage.display()))?;
+    let mut part = output.as_os_str().to_owned();
+    part.push(".part");
+    let part = std::path::PathBuf::from(part);
+    let built = (|| {
+        // the base first: its v1 decision (its minSdkVersion) is the splits' too
+        let v1 = needs_v1(base, edits);
+        let base_out = stage.join("base.apk");
+        write_signed(base, edits, &base_out, key, v1)?;
+        let mut lines = Vec::new();
+        let mut apks = 1;
+        if key.is_some() {
+            let path = base_out.display().to_string();
+            for l in apkscope_core::apksign::verify(&path)? {
+                lines.push(format!("{base_name}: {l}"));
+            }
+        }
+        let file = std::fs::File::options()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(&part)
+            .map_err(|e| format!("{}: {e}", part.display()))?;
+        let mut w = zip::ZipWriter::new(file);
+        for i in 0..zip.len() {
+            let mut e = zip.by_index(i).map_err(|e| format!("{input}: {e}"))?;
+            let name = e.name().map_err(|e| e.to_string())?.into_owned();
+            // the entry's compression is kept: a stored base stays one, readable in place
+            let method = e.compression();
+            if name == base_name {
+                drop(e);
+                w.start_file(&name, entry_opts(method))
+                    .map_err(|e| format!("{name}: {e}"))?;
+                std::io::copy(
+                    &mut std::fs::File::open(&base_out)
+                        .map_err(|e| format!("{}: {e}", base_out.display()))?,
+                    &mut w,
+                )
+                .map_err(|e| format!("{name}: {e}"))?;
+            } else if name.ends_with(".apk") {
+                apks += 1;
+                if key.is_some() {
+                    // the split is staged, rebuilt unsigned and signed like the base
+                    let src = stage.join(format!("split{i}.apk"));
+                    let mut out = std::fs::File::create(&src)
+                        .map_err(|e| format!("{}: {e}", src.display()))?;
+                    std::io::copy(&mut e, &mut out).map_err(|err| format!("{name}: {err}"))?;
+                    drop(out);
+                    drop(e);
+                    let built_apk = stage.join(format!("split{i}.built.apk"));
+                    write_signed(
+                        src.to_str().ok_or("the temp dir is not UTF-8")?,
+                        &Default::default(),
+                        &built_apk,
+                        key,
+                        v1,
+                    )?;
+                    let path = built_apk.display().to_string();
+                    for l in apkscope_core::apksign::verify(&path)? {
+                        lines.push(format!("{name}: {l}"));
+                    }
+                    w.start_file(&name, entry_opts(method))
+                        .map_err(|e| format!("{name}: {e}"))?;
+                    std::io::copy(
+                        &mut std::fs::File::open(&built_apk)
+                            .map_err(|e| format!("{}: {e}", built_apk.display()))?,
+                        &mut w,
+                    )
+                    .map_err(|e| format!("{name}: {e}"))?;
+                } else {
+                    // nothing is signed: the original bytes, without recompressing
+                    w.raw_copy_file(e).map_err(|e| format!("{name}: {e}"))?;
+                }
+            } else {
+                w.raw_copy_file(e).map_err(|e| format!("{name}: {e}"))?;
+            }
+        }
+        let file = w.finish().map_err(|e| format!("{input}: {e}"))?;
+        let size = file
+            .metadata()
+            .map_err(|e| format!("{}: {e}", part.display()))?
+            .len();
+        Ok((size, apks, lines))
+    })();
+    // the input is read until here, so the rename below may replace it (build in place)
+    drop(zip);
+    match built {
+        Ok((size, apks, lines)) => {
+            std::fs::rename(&part, output).map_err(|e| format!("{}: {e}", output.display()))?;
+            let _ = std::fs::remove_dir_all(&stage);
+            Ok((size, apks, lines))
+        }
+        Err(e) => {
+            let _ = std::fs::remove_file(&part);
+            let _ = std::fs::remove_dir_all(&stage);
+            Err(e)
+        }
+    }
+}
+
+/// The options a rebuilt bundle APK is written with: the compression the bundle kept for it
+/// (anything the zip crate here cannot write again is deflated).
+fn entry_opts(method: zip::CompressionMethod) -> zip::write::SimpleFileOptions {
+    zip::write::SimpleFileOptions::default().compression_method(match method {
+        zip::CompressionMethod::Stored => zip::CompressionMethod::Stored,
+        _ => zip::CompressionMethod::Deflated,
+    })
 }

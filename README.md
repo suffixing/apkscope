@@ -331,6 +331,9 @@ apkscope verify    out.apk                                      # v1 (JAR), v2 a
 # edit the resources
 apkscope res       app.apk app/                                 # manifest and res/ as editable files
 apkscope build     app.apk out.apk --res app/                   # put back what changed, rebuild, sign
+
+# build a whole bundle (its base split edited, every other split kept, all re-signed)
+apkscope build     app.xapk out.xapk --string "app_name=My App"  # .apks / .apkm too
 ```
 
 `apkscope res` writes `AndroidManifest.xml` and `res/` as apktool lays them out: values as

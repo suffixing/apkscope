@@ -62,6 +62,7 @@ native code from the splits too, `size` reads the outer file.
 | Resources and manifest as files | `res app.apk decoded/` / `decode_resources` | apktool d |
 | Edited smali into the right `classesN.dex` | `build ... --smali C.smali` or `--smali decoded/` (only changed classes) / `build_apk smali` | smali.jar, apktool b |
 | Zipalign and sign (v1 when minSdk < 24, v2, v3) | `build` / `build_apk` (no edits = re-sign only) | zipalign, apksigner |
+| A bundle built whole | `build app.xapk out.xapk` (every split rebuilt and re-signed) | APKEditor b -i .xapk |
 | Check the signature | `verify out.apk` / `verify_signature` (v1, v2, v3) | apksigner verify |
 | Install (splits, ABI) | `install out.apk` / `install_apk` (calls adb for you) | adb install |
 | See it work | `frida_start` + `frida_hook` | |
@@ -88,6 +89,13 @@ apkscope install out.apk                        # adb install -r, with the right
   class. A nested class is a file of its own (`C$Inner.smali`). `smali --out-dir` and `res` can
   write into the same folder: `build --res` skips its `smali*/` folders.
 - `--put classes7.dex=my.dex` adds or replaces any file; `--delete name` leaves one out.
+- `build app.xapk out.xapk` (also `.apks`, `.apkm`) rebuilds the whole bundle: the base split with
+  your edits, every other split rebuilt and re-signed with the same key (an untouched split would
+  keep the old signer, and `adb install-multiple` refuses a set whose signers differ), the
+  bundle's other files (manifest.json, icon, ...) copied as they are. Name the output `.xapk`,
+  `.apks` or `.apkm`: a plain `.apk` output only gets the base split, and the command refuses it
+  rather than dropping the splits. Without a key it signs with apkscope's debug key like a plain
+  build.
 
 ## Reading the output
 
