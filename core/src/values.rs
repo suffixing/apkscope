@@ -274,17 +274,31 @@ pub(crate) fn typed(
         }
         if let Some(hex) = t.strip_prefix('#')
             && hex.bytes().all(|b| b.is_ascii_hexdigit())
-            && let Ok(n) = u32::from_str_radix(hex, 16)
         {
-            let ty = match hex.len() {
-                8 => Value::INT_COLOR_ARGB8,
-                6 => Value::INT_COLOR_RGB8,
-                4 => Value::INT_COLOR_ARGB4,
-                3 => Value::INT_COLOR_RGB4,
-                _ => 0,
+            // aapt2 expands what it stores, whatever the form was: `#4000` is stored
+            // 0x44000000 and `#440000` 0xff440000, so the color is the same digits either way
+            let byte = |i: usize| u32::from_str_radix(&hex[i..i + 1], 16).unwrap_or(0) * 0x11;
+            let (ty, data) = match hex.len() {
+                8 => (
+                    Value::INT_COLOR_ARGB8,
+                    u32::from_str_radix(hex, 16).unwrap_or(0),
+                ),
+                6 => (
+                    Value::INT_COLOR_RGB8,
+                    0xff000000 | u32::from_str_radix(hex, 16).unwrap_or(0),
+                ),
+                4 => (
+                    Value::INT_COLOR_ARGB4,
+                    (byte(0) << 24) | (byte(1) << 16) | (byte(2) << 8) | byte(3),
+                ),
+                3 => (
+                    Value::INT_COLOR_RGB4,
+                    0xff000000 | (byte(0) << 16) | (byte(1) << 8) | byte(2),
+                ),
+                _ => (0, 0),
             };
             if ty != 0 {
-                return v(ty, n);
+                return v(ty, data);
             }
         }
         if let Some(hex) = t.strip_prefix("0x").or_else(|| t.strip_prefix("0X"))

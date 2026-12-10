@@ -1,6 +1,57 @@
 use super::*;
 use crate::table::{self, Chunk, config};
 
+#[test]
+fn colors_parse_as_aapt2_expands_them() {
+    let index = Index::from_names(&Names::new(&Table {
+        strings: StringPool {
+            utf8: false,
+            sorted: false,
+            strings: vec![],
+            styles: vec![],
+        },
+        packages: vec![],
+    }));
+    let value = |text: &str| {
+        let mut pool = StringPool {
+            utf8: true,
+            sorted: false,
+            strings: vec![],
+            styles: vec![],
+        };
+        typed(text, "", &index, &mut pool, &mut |_| unreachable!())
+    };
+    // every form stores the expanded 32 bits: the color does not depend on which digits wrote it
+    assert_eq!(
+        value("#4000").unwrap(),
+        Value {
+            ty: Value::INT_COLOR_ARGB4,
+            data: 0x44000000
+        }
+    );
+    assert_eq!(
+        value("#400").unwrap(),
+        Value {
+            ty: Value::INT_COLOR_RGB4,
+            data: 0xff440000
+        }
+    );
+    assert_eq!(
+        value("#440000").unwrap(),
+        Value {
+            ty: Value::INT_COLOR_RGB8,
+            data: 0xff440000
+        }
+    );
+    assert_eq!(
+        value("#44000000").unwrap(),
+        Value {
+            ty: Value::INT_COLOR_ARGB8,
+            data: 0x44000000
+        }
+    );
+}
+
 /// The first entries in which two tables of the same shape differ.
 fn differences(a: &Table, b: &Table) -> Vec<String> {
     let mut out = vec![];

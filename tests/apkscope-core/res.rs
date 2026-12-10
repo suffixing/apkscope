@@ -70,6 +70,71 @@ fn framework_names() {
 }
 
 #[test]
+fn colors_format_as_the_shortest_form_that_reads_back() {
+    let names = Names {
+        map: HashMap::new(),
+        app: 0x7f,
+    };
+    // aapt2 expands every form to the full 32 bits: `#4000` is stored 0x44000000
+    assert_eq!(
+        format_value(
+            Value {
+                ty: 0x1e,
+                data: 0x44000000
+            },
+            &[],
+            &names
+        ),
+        "#4000"
+    );
+    assert_eq!(
+        format_value(
+            Value {
+                ty: 0x1f,
+                data: 0xff440000
+            },
+            &[],
+            &names
+        ),
+        "#400"
+    );
+    assert_eq!(
+        format_value(
+            Value {
+                ty: 0x1d,
+                data: 0xff440000
+            },
+            &[],
+            &names
+        ),
+        "#440000"
+    );
+    assert_eq!(
+        format_value(
+            Value {
+                ty: 0x1c,
+                data: 0x44000000
+            },
+            &[],
+            &names
+        ),
+        "#44000000"
+    );
+    // bytes that are not one nibble twice: the longest form keeps them all
+    assert_eq!(
+        format_value(
+            Value {
+                ty: 0x1e,
+                data: 0x12345678
+            },
+            &[],
+            &names
+        ),
+        "#12345678"
+    );
+}
+
+#[test]
 fn framework_constants() {
     assert_eq!(gravity(0x11), "center");
     assert_eq!(gravity(0x00800003 | 0x10), "start|center_vertical");

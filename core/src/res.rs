@@ -236,11 +236,32 @@ pub fn format_value(v: Value, strings: &[String], names: &Names) -> String {
         0x10 => (data as i32).to_string(),
         0x11 => format!("0x{data:08x}"),
         0x12 => (if data != 0 { "true" } else { "false" }).into(),
-        0x1c => format!("#{data:08x}"),
-        0x1d => format!("#{:06x}", data & 0xffffff),
-        0x1e => format!("#{:04x}", data & 0xffff),
-        0x1f => format!("#{:03x}", data & 0xfff),
+        0x1c..=0x1f => color(ty, data),
         _ => format!("0x{data:08x}"),
+    }
+}
+
+/// A color as the shortest text that compiles back to the same one, the way aapt2 writes
+/// it: the table stores the expanded 32 bits whatever the form was (`#4000` is
+/// `0x44000000`), so the 4- and 3-digit forms need every byte to be a nibble twice.
+fn color(ty: u8, data: u32) -> String {
+    let byte = |shift: u32| ((data >> shift) & 0xff) as u8;
+    let (a, r, g, b) = (byte(24), byte(16), byte(8), byte(0));
+    let doubled = |x: u8| x >> 4 == x & 0xf;
+    match (ty, a == 0xff) {
+        // ARGB8: as it is
+        (0x1c, _) => format!("#{data:08x}"),
+        // the short forms: every byte one nibble twice, alpha dropped where the form has no room
+        (0x1e, _) if doubled(a) && doubled(r) && doubled(g) && doubled(b) => {
+            format!("#{:x}{:x}{:x}{:x}", a & 0xf, r & 0xf, g & 0xf, b & 0xf)
+        }
+        (0x1f, true) if doubled(r) && doubled(g) && doubled(b) => {
+            format!("#{:x}{:x}{:x}", r & 0xf, g & 0xf, b & 0xf)
+        }
+        // opaque without the doubling: 6 digits say the color
+        (_, true) => format!("#{:06x}", data & 0xffffff),
+        // anything else: 8 digits, which no shorter form can stand for
+        _ => format!("#{data:08x}"),
     }
 }
 
