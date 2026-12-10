@@ -368,7 +368,9 @@ while rust_ASC matches substrings; use `--regex` for substrings.
 at each ref (the working tree included, uncommitted changes and all), runs the case set — `info`,
 `classes`, `strings`, `decompile`/`smali` on one class, `build`, the whole APK — as cold
 processes, and prints the comparison table, the same shape as this page's, `time, peak RSS` per
-cell, the median of `--runs` runs. `--pr <N>` benches a pull request against its base, `--bin
+cell, the median of `--runs` runs. The `fingerprint` row is opt-in (`--case fingerprint`): its
+command ships in a PR and not in every ref a column can be built from — `main`, older tags — so
+a plain run leaves it out. `--pr <N>` benches a pull request against its base, `--bin
 <path>` measures given binaries as-is, `--class` names the class the one-class rows use,
 `--hash` also fails (exit 3) when two builds' outputs differ, and `--format json` / `svg` print
 or draw the same numbers. The harness is the `benches/` target and needs only the Rust

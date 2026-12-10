@@ -39,6 +39,10 @@ cargo bench --no-default-features -- --pr <N> --apk <apk>
 - `src/java.rs`, `src/ir.rs`, `src/opt.rs`, `src/cfg.rs`: the decompiler
 - `src/re.rs`: xrefs, call graphs, Frida scripts, scan
 - `src/lookup.rs`: answers from the DEX tables without decompiling (`consts`, `returns`, `--in`/`--impl`)
+- `src/fingerprint/`: known-SDK / framework / tracker detection (`fingerprint`, one file per
+  part: the catalog + matcher `mod.rs`, the generated Exodus list `exodus.rs` (ODbL 1.0;
+  `scripts/exodus_import.py` regenerates it), version pins `pin.rs`, the Aho-Corasick
+  scan pass `scan.rs`)
 - `src/retrofit_map.rs`: Retrofit's annotation names in obfuscated apps (for `search api`)
 - `src/examples.rs`: the examples under every `--help`; a new command or flag gets one here
 - `core/src/keystore/`: JKS / PKCS#12 reading for `build --ks` (its ciphers are written out, no dependency)

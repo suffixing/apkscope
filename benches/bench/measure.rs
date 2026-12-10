@@ -46,7 +46,7 @@ pub(crate) fn measure(
     apks: &[PathBuf],
 ) -> Result<Vec<ApkBench>, String> {
     let cases: Vec<&'static CaseDef> = if opts.only_cases.is_empty() {
-        case::all_cases().iter().collect()
+        case::default_cases().collect()
     } else {
         let mut v = Vec::new();
         for name in &opts.only_cases {

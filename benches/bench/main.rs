@@ -18,7 +18,9 @@
 //! no build — two apkscope builds to race, e.g. an `apkscope-pr-<N>` preview from
 //! `scripts/preview-pr.sh`), and any `--tool` binaries found on PATH. Rows are the case
 //! set `BENCHMARKS.md` reports: `info`, `classes`, `strings`, `decompile` (one class),
-//! `smali` (one class), `build`, and the whole-APK row. Every cell is `time, peak RSS`,
+//! `smali` (one class), `build`, and the whole-APK row — plus the opt-in `fingerprint`
+//! row, which a plain run leaves out because its command ships in a PR and not every
+//! buildable ref has it (`--case fingerprint` names it). Every cell is `time, peak RSS`,
 //! the median of `--runs` cold runs (`-q --no-cache`); times below a second print in
 //! milliseconds, above it in seconds.
 //!
