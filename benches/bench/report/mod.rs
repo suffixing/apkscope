@@ -13,15 +13,17 @@ mod svg;
 use crate::cli::{Format, Opts};
 use crate::column::Column;
 use crate::digest::HashDiff;
+use crate::hardware::Hardware;
 use crate::measure::ApkBench;
 
 /// One finished bench, ready to report: what was measured, under which columns, with
-/// which options, and which `--hash` differences were found.
+/// which options, which `--hash` differences were found, and on which machine.
 pub(crate) struct Bench<'a> {
     pub(crate) results: &'a [ApkBench],
     pub(crate) columns: &'a [Column],
     pub(crate) opts: &'a Opts,
     pub(crate) diffs: &'a [HashDiff],
+    pub(crate) hardware: &'a Hardware,
 }
 
 /// Print the bench in the asked-for format.

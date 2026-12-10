@@ -46,7 +46,7 @@ pub(super) fn emit(bench: &Bench) -> Result<(), String> {
                 continue;
             }
             let title = format!("apkscope bench — {stem}: {metric} (median)");
-            let svg = chart(&rows, bench.columns, &title, metric);
+            let svg = chart(&rows, bench.columns, &title, metric, &bench.hardware.line());
             fs::create_dir_all("docs").map_err(|e| format!("docs/: {e}"))?;
             fs::write(&path, svg).map_err(|e| format!("{}: {e}", path.display()))?;
             println!("wrote {}", path.display());
@@ -70,11 +70,12 @@ fn chart(
     columns: &[Column],
     title: &str,
     metric: &str,
+    hardware: &str,
 ) -> String {
     const W: f64 = 940.0;
     const MARGIN_L: f64 = 250.0;
     const MARGIN_R: f64 = 130.0;
-    const MARGIN_T: f64 = 70.0;
+    const MARGIN_T: f64 = 90.0;
     const BAR_H: f64 = 12.0;
     const BAR_DY: f64 = 17.0;
     const ROW_GAP: f64 = 12.0;
@@ -95,14 +96,19 @@ fn chart(
         "<text x=\"16\" y=\"24\" font-size=\"15\" font-weight=\"bold\" fill=\"#111827\">{}</text>\n",
         esc(title)
     ));
+    // what the numbers came from, under the title, where a chart pasted into a PR keeps it
+    s.push_str(&format!(
+        "<text x=\"16\" y=\"44\" font-size=\"11\" fill=\"#6b7280\">{}</text>\n",
+        esc(hardware)
+    ));
     for (i, col) in columns.iter().enumerate() {
         let x = 16.0 + i as f64 * 190.0;
         s.push_str(&format!(
-            "<rect x=\"{x:.0}\" y=\"34\" width=\"10\" height=\"10\" fill=\"{}\"/>\n",
+            "<rect x=\"{x:.0}\" y=\"60\" width=\"10\" height=\"10\" fill=\"{}\"/>\n",
             color(i)
         ));
         s.push_str(&format!(
-            "<text x=\"{:.0}\" y=\"43\" font-size=\"12\" fill=\"#374151\">{}</text>\n",
+            "<text x=\"{:.0}\" y=\"69\" font-size=\"12\" fill=\"#374151\">{}</text>\n",
             x + 14.0,
             esc(&col.name)
         ));

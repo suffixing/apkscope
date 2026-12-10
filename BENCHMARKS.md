@@ -371,8 +371,10 @@ processes, and prints the comparison table, the same shape as this page's, `time
 cell, the median of `--runs` runs. `--pr <N>` benches a pull request against its base, `--bin
 <path>` measures given binaries as-is, `--class` names the class the one-class rows use,
 `--hash` also fails (exit 3) when two builds' outputs differ, and `--format json` / `svg` print
-or draw the same numbers. The harness is the `benches/` target and needs only the Rust
-toolchain; the checks it does not cover — cross-tool per-query (`asc.ps1`), per-call MCP
+or draw the same numbers. Every report names the machine it ran on — CPU model, cores/threads,
+RAM and OS, one footer line in the table and a `hardware` object in the JSON — so a table pasted
+into a PR says what it was measured on. The harness is the `benches/` target and needs only the
+Rust toolchain; the checks it does not cover — cross-tool per-query (`asc.ps1`), per-call MCP
 (`mcp.py`), decompiler quality (`regress.py`), the javac check (`compilecheck.py`) — stay in
 `bench/`.
 

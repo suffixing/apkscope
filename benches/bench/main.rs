@@ -28,7 +28,8 @@
 //! changes output while chasing speed is caught next to the numbers.
 //!
 //! `--format json` dumps the same measurements machine-readably; `--format svg` writes
-//! bar charts to `docs/bench-<apk>-{time,ram}.svg`.
+//! bar charts to `docs/bench-<apk>-{time,ram}.svg`. Every report names the machine it
+//! ran on — CPU, cores/threads, RAM, OS — so a pasted table stays comparable.
 //!
 //! Exit codes: 0 = every run succeeded; 1 = a run failed; 2 = setup error; 3 = `--hash`
 //! found differing outputs (cargo reports that as a failed bench — that is the point).
@@ -46,6 +47,7 @@
 //! bench/measure.rs  cases × columns × runs → Cell medians
 //! bench/digest.rs   --hash: SHA-256 digests and the cross-column comparison
 //! bench/report/     the output formats: markdown, json, svg — one file each
+//! bench/hardware.rs the machine the numbers came from: CPU, cores, RAM, OS
 //! bench/util.rs     git, slugs, tails: shared plumbing
 //! ```
 
@@ -54,6 +56,7 @@ mod cli;
 mod column;
 mod digest;
 mod exec;
+mod hardware;
 mod measure;
 mod report;
 mod util;
@@ -93,6 +96,7 @@ fn run(opts: &Opts) -> Result<std::process::ExitCode, String> {
     } else {
         Vec::new()
     };
+    let hardware = hardware::Hardware::detect();
     report::emit(
         opts.format,
         &report::Bench {
@@ -100,6 +104,7 @@ fn run(opts: &Opts) -> Result<std::process::ExitCode, String> {
             columns: &columns,
             opts,
             diffs: &diffs,
+            hardware: &hardware,
         },
     )?;
     if !diffs.is_empty() {
