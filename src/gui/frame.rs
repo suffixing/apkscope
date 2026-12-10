@@ -141,6 +141,10 @@ impl eframe::App for App {
                             ui.close_menu();
                             self.cli_report("Install", vec!["install".into(), path.clone()]);
                         }
+                        if ui.button("Apply a patch bundle…").on_hover_text("Pick an XML patch bundle for this APK, choose its patches and write a patched, signed APK (the format: docs/patch-bundles.md)").clicked() {
+                            ui.close_menu();
+                            self.open_patch_dlg();
+                        }
                         ui.separator();
                         if ui.button("Unity IL2CPP").on_hover_text("Unity games: C# methods with their native addresses").clicked() {
                             ui.close_menu();

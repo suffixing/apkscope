@@ -160,6 +160,153 @@ impl App {
                 self.adding = None;
             }
         }
+        self.patch_window(ctx);
+        self.build_window(ctx);
+    }
+
+    /// Tools menu → "Apply a patch bundle…": pick the XML, read it, open the window. A
+    /// bundle that does not parse is a toast, not a window of nothing.
+    pub(super) fn open_patch_dlg(&mut self) {
+        let Some(f) = rfd::FileDialog::new()
+            .add_filter("Patch bundle (XML)", &["xml"])
+            .pick_file()
+        else {
+            return;
+        };
+        match std::fs::read_to_string(&f)
+            .map_err(|e| e.to_string())
+            .and_then(|t| crate::patch::parse(&t))
+        {
+            Ok(bundle) => {
+                let stem = std::path::Path::new(&self.path)
+                    .file_stem()
+                    .map_or("app".into(), |s| s.to_string_lossy().into_owned());
+                self.patch_dlg = Some(PatchDlg {
+                    picked: vec![true; bundle.patches.len()],
+                    out: format!("{stem}-patched.apk"),
+                    path: f.display().to_string(),
+                    bundle,
+                });
+            }
+            Err(e) => self.toast(format!("{}: {e}", f.display())),
+        }
+    }
+
+    /// "Apply a patch bundle" window.
+    fn patch_window(&mut self, ctx: &egui::Context) {
+        let p = self.set.theme.palette();
+        let Some(dlg) = &mut self.patch_dlg else {
+            return;
+        };
+        let (mut open, mut go) = (true, false);
+        egui::Window::new("Apply a patch bundle")
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut open)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                // the header the CLI's --list prints: name, author, version, description
+                let meta = [
+                    dlg.bundle.name.clone(),
+                    dlg.bundle.author.clone(),
+                    dlg.bundle.version.as_ref().map(|v| format!("version {v}")),
+                    dlg.bundle.description.clone(),
+                ]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(", ");
+                if !meta.is_empty() {
+                    ui.label(RichText::new(meta).strong());
+                }
+                if let Some(t) = &dlg.bundle.target {
+                    let mut line = format!("target: package {}", t.package);
+                    if let Some(v) = &t.version_name {
+                        line.push_str(&format!(", versionName {v}"));
+                    }
+                    for (v, cmp) in [(t.min_version_code, ">="), (t.max_version_code, "<=")] {
+                        if let Some(v) = v {
+                            line.push_str(&format!(", versionCode {cmp} {v}"));
+                        }
+                    }
+                    ui.label(RichText::new(line).small().color(p.dim));
+                }
+                ui.separator();
+                if dlg.bundle.patches.is_empty() {
+                    ui.label("The bundle holds no patch.");
+                }
+                for (patch, on) in dlg.bundle.patches.iter().zip(&mut dlg.picked) {
+                    ui.horizontal(|ui| {
+                        ui.checkbox(
+                            on,
+                            RichText::new(format!("{} ({} op(s))", patch.name, patch.ops.len()))
+                                .strong(),
+                        );
+                        if let Some(d) = &patch.description {
+                            ui.label(RichText::new(d).small().color(p.dim));
+                        }
+                    });
+                }
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.label("Output");
+                    edit(ui, &mut dlg.out, "out.apk", 300.0);
+                    if ui.button("Choose…").clicked()
+                        && let Some(f) = rfd::FileDialog::new()
+                            .set_file_name(dlg.out.clone())
+                            .add_filter("APK", &["apk"])
+                            .save_file()
+                    {
+                        dlg.out = f.display().to_string();
+                    }
+                });
+                ui.label(
+                    RichText::new(
+                        "Checked against this APK's manifest first; a patch that does not land \
+                         is an error, and nothing is written.",
+                    )
+                    .small()
+                    .color(p.dim),
+                );
+                let warn = Color32::from_rgb(230, 160, 60);
+                ui.colored_label(
+                    warn,
+                    "Signed with apkscope's key, so it won't install as an update over the \
+                     original app: uninstall that first.",
+                );
+                ui.add_space(6.0);
+                go = ui
+                    .add_enabled(
+                        !dlg.out.trim().is_empty() && dlg.picked.iter().any(|on| *on),
+                        egui::Button::new(RichText::new("Apply").strong())
+                            .fill(p.accent.gamma_multiply(0.55)),
+                    )
+                    .clicked();
+            });
+        if go {
+            let dlg = self.patch_dlg.take().unwrap();
+            // the same command the CLI runs, so Apply prints the same report
+            let mut args: Vec<std::ffi::OsString> = vec![
+                "patch".into(),
+                dlg.path.into(),
+                self.path.clone().into(),
+                dlg.out.trim().into(),
+            ];
+            for (patch, on) in dlg.bundle.patches.iter().zip(&dlg.picked) {
+                if !on {
+                    args.push("--skip".into());
+                    args.push(patch.name.clone().into());
+                }
+            }
+            self.cli_report("Patch", args);
+        } else if !open {
+            self.patch_dlg = None;
+        }
+    }
+
+    /// "Build & sign" window.
+    fn build_window(&mut self, ctx: &egui::Context) {
+        let p = self.set.theme.palette();
         let Some(dlg) = &mut self.build else { return };
         let Some(st) = self.st else { return };
         let (mut open, mut go) = (true, false);

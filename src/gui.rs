@@ -196,6 +196,18 @@ struct BuildDlg {
     cert: String,
 }
 
+/// "Apply a patch bundle" dialog: the bundle, one checkbox per patch, where to write
+struct PatchDlg {
+    /// the bundle's XML path, as picked
+    path: String,
+    /// what `crate::patch::parse` said: the header and the patches to pick from
+    bundle: crate::patch::Bundle,
+    /// which patches are picked, parallel to `bundle.patches`
+    picked: Vec<bool>,
+    /// where the patched APK goes
+    out: String,
+}
+
 struct ExportDlg {
     fmt: Format,
     ctx: usize,
@@ -238,6 +250,7 @@ pub struct App {
     /// "Add file" dialog: (path inside the APK, content)
     adding: Option<(String, Vec<u8>)>,
     build: Option<BuildDlg>,
+    patch_dlg: Option<PatchDlg>,
     strings_dlg: Option<StringsDlg>,
     query: String,
     scope: Scope,
@@ -339,6 +352,7 @@ impl App {
             res_dir: None,
             adding: None,
             build: None,
+            patch_dlg: None,
             strings_dlg: None,
             query: String::new(),
             scope: Scope::Code,
