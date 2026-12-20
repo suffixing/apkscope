@@ -85,12 +85,7 @@ pub fn sources(dex: &[(String, Vec<u8>)], src_dir: &Path, deobf: bool) -> (usize
     let next = AtomicUsize::new(0);
     let failed = AtomicUsize::new(0);
     let taken = Mutex::new(HashSet::new());
-    // one core stays free for the writer thread
-    let threads = std::thread::available_parallelism()
-        .map_or(4, |n| n.get())
-        .saturating_sub(1)
-        .max(1);
-    // decompile on all cores, write from one thread: parallel file creation is slower on NTFS
+    // one pool worker stays free for the writer thread, as before
     let (tx, rx) = std::sync::mpsc::sync_channel::<(PathBuf, String)>(256);
     std::thread::scope(|s| {
         let failed_w = &failed;
@@ -108,13 +103,13 @@ pub fn sources(dex: &[(String, Vec<u8>)], src_dir: &Path, deobf: bool) -> (usize
                 }
             }
         });
-        for _ in 0..threads {
-            let tx = tx.clone();
-            let (next, jobs, dexes, failed, taken) = (&next, &jobs, &dexes, &failed, &taken);
-            std::thread::Builder::new()
-                // structuring recurses per nesting level
-                .stack_size(64 << 20)
-                .spawn_scoped(s, move || {
+        // decompile on the pool, write from one thread: parallel file creation is slower on NTFS
+        let pool = crate::pool::get();
+        pool.in_place_scope(|ps| {
+            for _ in 0..pool.current_num_threads().saturating_sub(1).max(1) {
+                let tx = tx.clone();
+                let (next, jobs, dexes, failed, taken) = (&next, &jobs, &dexes, &failed, &taken);
+                ps.spawn(move |_| {
                     loop {
                         let k = next.fetch_add(1, Ordering::Relaxed);
                         let Some(&(d, c)) = jobs.get(k) else { break };
@@ -133,9 +128,9 @@ pub fn sources(dex: &[(String, Vec<u8>)], src_dir: &Path, deobf: bool) -> (usize
                         let desc = crate::deobf::class(&desc).unwrap_or(&desc);
                         let _ = tx.send((src_dir.join(class_path(desc, taken)), text));
                     }
-                })
-                .unwrap();
-        }
+                });
+            }
+        });
         drop(tx);
     });
     (jobs.len(), failed.into_inner())

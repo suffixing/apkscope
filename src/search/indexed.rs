@@ -14,7 +14,7 @@ use crate::session::State;
 
 use super::api_sheet;
 use super::config::config_sheet;
-use super::{CACHE_WRITE, Hit, LIMIT, Matcher, Origin, Progress, Scope, threads};
+use super::{CACHE_WRITE, Hit, LIMIT, Matcher, Origin, Progress, Scope};
 
 /// prefilter for HTTP: types and member names a matching line would mention
 const HTTP_TYPES_RE: &str = r"retrofit2/|okhttp3/(Request|HttpUrl|WebSocket|Call|OkHttpClient)|Https?URLConnection|WebSocket";
@@ -66,9 +66,10 @@ fn candidates(st: &State, m: &Matcher) -> Option<Vec<usize>> {
     // one table per task: strings of a big DEX are the slow part
     let found = Mutex::new(Vec::new());
     let next = AtomicUsize::new(0);
-    std::thread::scope(|s| {
-        for _ in 0..threads().min(tables.len()).max(1) {
-            s.spawn(|| {
+    let pool = crate::pool::get();
+    pool.in_place_scope(|s| {
+        for _ in 0..pool.current_num_threads().min(tables.len()).max(1) {
+            s.spawn(|_| {
                 let mut mine = Vec::new();
                 loop {
                     let t = next.fetch_add(1, Ordering::Relaxed);
@@ -433,47 +434,46 @@ fn scan(st: &State, m: &Matcher, list: &[usize], prog: &Progress) -> Vec<Hit> {
     let found = Mutex::new(Vec::new());
     let count = AtomicUsize::new(0);
     let full = AtomicBool::new(false);
-    std::thread::scope(|s| {
-        for _ in 0..threads() {
-            let _ = std::thread::Builder::new()
-                .stack_size(64 << 20)
-                .spawn_scoped(s, || {
-                    let mut f = reader.as_ref().and_then(|r| r.file());
-                    let mut mine = Vec::new();
-                    loop {
-                        if prog.cancel.load(Ordering::Relaxed) || full.load(Ordering::Relaxed) {
-                            break;
-                        }
-                        let n = next.fetch_add(1, Ordering::Relaxed);
-                        let Some(&k) = list.get(n) else { break };
-                        let text = match (&reader, f.as_mut()) {
-                            (Some(r), Some(f)) => st.java_of(k, Some((r, f))),
-                            _ => st.java_of(k, None),
-                        };
-                        if let Some(text) = text {
-                            if let Some(w) = &writer {
-                                w.put(k, &text);
-                            }
-                            let before = mine.len();
-                            for (ln, l) in text.lines().enumerate() {
-                                if m.line(l) {
-                                    mine.push((
-                                        n,
-                                        (st.classes[k].0.clone(), ln + 1, l.trim().to_string()),
-                                    ));
-                                }
-                            }
-                            let total = count.fetch_add(mine.len() - before, Ordering::Relaxed)
-                                + (mine.len() - before);
-                            // keep scanning to finish the cache, but stop collecting
-                            if total >= LIMIT && writer.is_none() {
-                                full.store(true, Ordering::Relaxed);
-                            }
-                        }
-                        prog.done.fetch_add(1, Ordering::Relaxed);
+    let pool = crate::pool::get();
+    pool.in_place_scope(|s| {
+        for _ in 0..pool.current_num_threads() {
+            s.spawn(|_| {
+                let mut f = reader.as_ref().and_then(|r| r.file());
+                let mut mine = Vec::new();
+                loop {
+                    if prog.cancel.load(Ordering::Relaxed) || full.load(Ordering::Relaxed) {
+                        break;
                     }
-                    found.lock().unwrap().extend(mine);
-                });
+                    let n = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(&k) = list.get(n) else { break };
+                    let text = match (&reader, f.as_mut()) {
+                        (Some(r), Some(f)) => st.java_of(k, Some((r, f))),
+                        _ => st.java_of(k, None),
+                    };
+                    if let Some(text) = text {
+                        if let Some(w) = &writer {
+                            w.put(k, &text);
+                        }
+                        let before = mine.len();
+                        for (ln, l) in text.lines().enumerate() {
+                            if m.line(l) {
+                                mine.push((
+                                    n,
+                                    (st.classes[k].0.clone(), ln + 1, l.trim().to_string()),
+                                ));
+                            }
+                        }
+                        let total = count.fetch_add(mine.len() - before, Ordering::Relaxed)
+                            + (mine.len() - before);
+                        // keep scanning to finish the cache, but stop collecting
+                        if total >= LIMIT && writer.is_none() {
+                            full.store(true, Ordering::Relaxed);
+                        }
+                    }
+                    prog.done.fetch_add(1, Ordering::Relaxed);
+                }
+                found.lock().unwrap().extend(mine);
+            });
         }
     });
     if let Some(w) = writer

@@ -18,9 +18,14 @@ eframe = { version = "0.31", default-features = false, features = ["default_font
 libdeflater = "1.26"
 mimalloc = { version = "0.1", default-features = false }
 miniz_oxide = "0.8"
+# one work-stealing pool for the parallel scans, in place of per-call spawned threads
+rayon = "1"
 regex = "1"
 rfd = { version = "0.15", optional = true }
 serde_json = "1"
+# the MCP server's stdio loop only: a current-thread reactor keeps stdin live
+# (pings, cancellations) while a tools/call runs; no other path touches it
+tokio = { version = "1", features = ["rt", "io-std", "io-util", "sync", "macros"] }
 # already in the tree through apkscope-core (APK signing); `update` reuses it
 # to verify release checksums, so this adds no new external code
 sha2 = "0.10"

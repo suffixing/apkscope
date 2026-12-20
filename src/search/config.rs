@@ -10,7 +10,7 @@ use crate::index;
 use crate::session::State;
 
 use super::secrets::string_constants;
-use super::{Hit, LIMIT, Matcher, Origin, threads};
+use super::{Hit, LIMIT, Matcher, Origin};
 
 /// `<entry><key>..</key><value>..</value></entry>` pairs of a remote-config defaults XML.
 pub(crate) fn xml_entries(text: &str) -> Vec<(String, String)> {
@@ -76,46 +76,45 @@ pub(crate) fn config_reads(st: &State) -> Vec<(String, String, String)> {
     let found: Mutex<Vec<(usize, ConfigRead)>> = Mutex::new(Vec::new());
     let count = AtomicUsize::new(0);
     let full = AtomicBool::new(false);
-    std::thread::scope(|s| {
-        for _ in 0..threads() {
-            let _ = std::thread::Builder::new()
-                .stack_size(64 << 20)
-                .spawn_scoped(s, || {
-                    let mut f = reader.as_ref().and_then(|r| r.file());
-                    let mut mine = Vec::new();
-                    loop {
-                        if full.load(Ordering::Relaxed) {
-                            break;
+    let pool = crate::pool::get();
+    pool.in_place_scope(|s| {
+        for _ in 0..pool.current_num_threads() {
+            s.spawn(|_| {
+                let mut f = reader.as_ref().and_then(|r| r.file());
+                let mut mine = Vec::new();
+                loop {
+                    if full.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    let n = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(&k) = list.get(n) else { break };
+                    let text = match (&reader, f.as_mut()) {
+                        (Some(r), Some(f)) => st.java_of(k, Some((r, f))),
+                        _ => st.java_of(k, None),
+                    };
+                    if let Some(text) = text {
+                        let class = &st.classes[k].0;
+                        let before = mine.len();
+                        for cap in call.captures_iter(&text) {
+                            mine.push((
+                                n,
+                                (
+                                    class.clone(),
+                                    cap[1].to_string(),
+                                    cap.get(2)
+                                        .map(|x| x.as_str().to_string())
+                                        .unwrap_or_default(),
+                                ),
+                            ));
                         }
-                        let n = next.fetch_add(1, Ordering::Relaxed);
-                        let Some(&k) = list.get(n) else { break };
-                        let text = match (&reader, f.as_mut()) {
-                            (Some(r), Some(f)) => st.java_of(k, Some((r, f))),
-                            _ => st.java_of(k, None),
-                        };
-                        if let Some(text) = text {
-                            let class = &st.classes[k].0;
-                            let before = mine.len();
-                            for cap in call.captures_iter(&text) {
-                                mine.push((
-                                    n,
-                                    (
-                                        class.clone(),
-                                        cap[1].to_string(),
-                                        cap.get(2)
-                                            .map(|x| x.as_str().to_string())
-                                            .unwrap_or_default(),
-                                    ),
-                                ));
-                            }
-                            let added = mine.len() - before;
-                            if count.fetch_add(added, Ordering::Relaxed) + added >= LIMIT {
-                                full.store(true, Ordering::Relaxed);
-                            }
+                        let added = mine.len() - before;
+                        if count.fetch_add(added, Ordering::Relaxed) + added >= LIMIT {
+                            full.store(true, Ordering::Relaxed);
                         }
                     }
-                    found.lock().unwrap().extend(mine);
-                });
+                }
+                found.lock().unwrap().extend(mine);
+            });
         }
     });
     let mut tagged = found.into_inner().unwrap();

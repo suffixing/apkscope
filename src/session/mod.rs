@@ -99,11 +99,13 @@ impl State {
 
     /// How many methods the APK defines (every class's class_data; only `info` asks).
     pub fn methods(&self) -> usize {
+        use rayon::prelude::*;
         *self.methods.get_or_init(|| {
             self.dexes
-                .iter()
+                .par_iter()
                 .map(|d| {
                     (0..d.class_count)
+                        .into_par_iter()
                         .map(|c| d.class_data(c).map_or(0, |x| x.methods.len()))
                         .sum::<usize>()
                 })
@@ -158,13 +160,23 @@ impl State {
 
 pub fn load(path: &str, deobf: bool) -> Result<State, String> {
     let mut apk = Apk::new(crate::input::Input::open(path)?)?;
-    // a session lives until the process exits, so the DEX bytes can be 'static
-    let raw: Vec<&'static [u8]> = apk
-        .dex()?
+    // a session lives until the process exits, so the DEX bytes can be 'static; the files
+    // inflate in parallel (the scan way) and parse just as wide — the big multi-DEX apps
+    // spend most of their load time here
+    let files = crate::quick::scan(path, |l| {
+        l.all()?;
+        Ok(std::mem::take(&mut l.buf))
+    })?;
+    let raw: Vec<&'static [u8]> = files
         .into_iter()
-        .map(|(_, b)| &*Box::leak(b.into_boxed_slice()))
+        .map(|b| &*Box::leak(b.into_boxed_slice()))
         .collect();
-    let dexes: Vec<Dex<'static>> = raw.iter().filter_map(|b| Dex::parse(b).ok()).collect();
+    let dexes: Vec<Dex<'static>> = crate::pool::get().install(|| {
+        use rayon::prelude::*;
+        raw.into_par_iter()
+            .filter_map(|b| Dex::parse(b).ok())
+            .collect()
+    });
     if deobf {
         crate::deobf::init(&dexes);
     }
@@ -175,15 +187,32 @@ pub fn load(path: &str, deobf: bool) -> Result<State, String> {
     let dexes = Arc::new(dexes);
     crate::re::set_dexes(dexes.clone());
     crate::imports::init(&dexes);
+    // per-DEX top-level class lists in parallel, merged in runtime order, so the first
+    // definition of a class still wins
+    let per_dex: Vec<Vec<(String, usize, usize)>> = crate::pool::get().install(|| {
+        use rayon::prelude::*;
+        dexes
+            .par_iter()
+            .enumerate()
+            .map(|(d, dx)| {
+                let mut mine = Vec::new();
+                let nest = dx.nesting();
+                for (c, parent) in nest.parent.iter().enumerate() {
+                    if parent.is_none()
+                        && let Ok(desc) = dx.class_descriptor(c)
+                    {
+                        mine.push((desc, d, c));
+                    }
+                }
+                mine
+            })
+            .collect()
+    });
     let mut classes = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    for (d, dx) in dexes.iter().enumerate() {
-        let nest = dx.nesting();
-        for (c, parent) in nest.parent.iter().enumerate() {
-            if parent.is_none()
-                && let Ok(desc) = dx.class_descriptor(c)
-                && seen.insert(desc.clone())
-            {
+    for mine in per_dex {
+        for (desc, d, c) in mine {
+            if seen.insert(desc.clone()) {
                 classes.push((dex::java_name(&desc), d, c));
             }
         }

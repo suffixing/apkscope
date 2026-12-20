@@ -1,7 +1,6 @@
 //! Fast, stateless query commands: classes, methods, strings, refs, decompile, manifest, diff.
 
 use std::fmt::Write as _;
-use std::io::Write as _;
 
 use crate::cli;
 use crate::quick;
@@ -306,60 +305,114 @@ pub fn decompile(a: &DecompileArgs, deobf: bool) -> Result<(), String> {
 }
 
 fn decompile_all(path: &str, class: Option<&str>, deobf: bool) -> Result<(), String> {
-    let mut apk = crate::export::Apk::new(crate::input::Input::open(path)?)?;
-    // 'static so inline string decryption can reach every DEX
-    let raw: &'static [Vec<u8>] = Box::leak(
-        apk.dex()?
-            .into_iter()
-            .map(|(_, b)| b)
-            .collect::<Vec<_>>()
-            .into_boxed_slice(),
-    );
-    let dexes: std::sync::Arc<Vec<crate::dex::Dex<'static>>> = std::sync::Arc::new(
-        raw.iter()
-            .filter_map(|b| crate::dex::Dex::parse(b).ok())
-            .collect(),
-    );
+    let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+    decompile_into(path, class, deobf, &mut out)
+}
+
+/// `decompile_all` into `out`, split out so a test can read the bytes it writes.
+fn decompile_into(
+    path: &str,
+    class: Option<&str>,
+    deobf: bool,
+    out: &mut dyn std::io::Write,
+) -> Result<(), String> {
+    // 'static so inline string decryption can reach every DEX; the files inflate in
+    // parallel, the scan way, and parse just as wide
+    let files = quick::scan(path, |l| {
+        l.all()?;
+        Ok(std::mem::take(&mut l.buf))
+    })?;
+    let raw: &'static [Vec<u8>] = Box::leak(files.into_boxed_slice());
+    let dexes: std::sync::Arc<Vec<crate::dex::Dex<'static>>> =
+        std::sync::Arc::new(crate::pool::get().install(|| {
+            use rayon::prelude::*;
+            raw.par_iter()
+                .filter_map(|b| crate::dex::Dex::parse(b).ok())
+                .collect()
+        }));
     if deobf {
         crate::deobf::init(&dexes);
     }
     crate::deobf::set_notes(crate::re::load_notes(path)?);
     crate::re::set_dexes(dexes.clone());
     crate::imports::init(&dexes);
-    let mut out = std::io::BufWriter::new(std::io::stdout().lock());
     let mut found = false;
-    'all: for dex in dexes.iter() {
-        let nest = dex.nesting();
-        for (c, parent) in nest.parent.iter().enumerate() {
-            let desc = dex.class_descriptor(c).unwrap_or_default();
-            // accept the readable name or the original one
-            let raw = desc
-                .trim_start_matches('L')
-                .trim_end_matches(';')
-                .replace('/', ".");
-            match class {
-                Some(want) if want != crate::dex::java_name(&desc) && want != raw => continue,
-                None if parent.is_some() => continue, // printed inside its outer class
-                _ => {}
-            }
-            found = true;
-            match crate::java::class(dex, c) {
-                Ok(s) => {
-                    let _ = writeln!(out, "{s}");
+    if let Some(want) = class {
+        // one named class, inner classes included: first match wins, nothing to widen
+        'all: for dex in dexes.iter() {
+            let nest = dex.nesting();
+            for (c, _) in nest.parent.iter().enumerate() {
+                let desc = dex.class_descriptor(c).unwrap_or_default();
+                // accept the readable name or the original one
+                let raw = desc
+                    .trim_start_matches('L')
+                    .trim_end_matches(';')
+                    .replace('/', ".");
+                if want != crate::dex::java_name(&desc) && want != raw {
+                    continue;
                 }
-                Err(e) => {
-                    let _ = writeln!(out, "/* class {c} failed: {e} */");
+                found = true;
+                match crate::java::class(dex, c) {
+                    Ok(s) => {
+                        let _ = writeln!(out, "{s}");
+                    }
+                    Err(e) => {
+                        let _ = writeln!(out, "/* class {c} failed: {e} */");
+                    }
                 }
-            }
-            if class.is_some() {
                 break 'all;
             }
         }
+    } else {
+        decompile_walk(&dexes, out);
     }
     let _ = out.flush();
     match class {
         Some(c) if !found => Err(format!("class {c} not found")),
         _ => Ok(()),
+    }
+}
+
+/// Every top-level class of every DEX, in runtime order (inner classes print inside their
+/// outer class; a class defined twice prints twice, as the walk always did). The classes
+/// decompile in parallel and reach the writer in walk order, so the output bytes stay the
+/// same; a block bounds how many finished texts may wait for their turn — the RAM the
+/// whole run adds over the sequential walk. Split from `decompile_into` so a test can
+/// drive it on assembled DEX files without touching process-wide state.
+fn decompile_walk(dexes: &[crate::dex::Dex<'static>], out: &mut dyn std::io::Write) {
+    const BLOCK: usize = 64;
+    let per_dex: Vec<Vec<(usize, usize)>> = crate::pool::get().install(|| {
+        use rayon::prelude::*;
+        dexes
+            .par_iter()
+            .enumerate()
+            .map(|(d, dx)| {
+                dx.nesting()
+                    .parent
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, parent)| parent.is_none())
+                    .map(|(c, _)| (d, c))
+                    .collect()
+            })
+            .collect()
+    });
+    let jobs: Vec<(usize, usize)> = per_dex.concat();
+    for block in jobs.chunks(BLOCK) {
+        let order: Vec<usize> = (0..block.len()).collect();
+        quick::par_sink(
+            &order,
+            |k| {
+                let (d, c) = block[k];
+                match crate::java::class(&dexes[d], c) {
+                    Ok(s) => s,
+                    Err(e) => format!("/* class {c} failed: {e} */"),
+                }
+            },
+            |_, text| {
+                let _ = writeln!(out, "{text}");
+            },
+        );
     }
 }
 
@@ -377,3 +430,7 @@ pub fn diff(a: &DiffArgs) -> Result<(), String> {
     let new = a.new.as_str();
     cli::emit_list(&quick::diff(old, new, a.strings, a.app_only)?)
 }
+
+#[cfg(test)]
+#[path = "../../tests/apkscope/commands_query.rs"]
+mod tests;

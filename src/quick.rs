@@ -13,61 +13,57 @@ use crate::{java, search};
 
 /// Run `f(0..n)` on all cores, results in index order.
 pub fn par<T: Send>(n: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
-    let next = AtomicUsize::new(0);
-    let out: Mutex<Vec<Option<T>>> = Mutex::new((0..n).map(|_| None).collect());
-    std::thread::scope(|s| {
-        for _ in 0..search::threads().min(n).max(1) {
-            let _ = std::thread::Builder::new()
-                .stack_size(64 << 20)
-                .spawn_scoped(s, || {
-                    loop {
-                        let k = next.fetch_add(1, Ordering::Relaxed);
-                        if k >= n {
-                            break;
-                        }
-                        let v = f(k);
-                        out.lock().unwrap()[k] = Some(v);
-                    }
-                });
-        }
-    });
-    out.into_inner()
-        .unwrap()
-        .into_iter()
-        .map(|v| v.expect("worker panicked"))
-        .collect()
+    use rayon::prelude::*;
+    crate::pool::get().install(|| (0..n).into_par_iter().map(&f).collect())
 }
 
 /// Run `f(k)` on all cores, starting the `k`s in `order`; `sink(k, result)` runs on the calling
 /// thread in index order as soon as each result (and all before it) is in, so output can be
 /// written while later work still runs.
-fn par_sink<T: Send>(
+pub(crate) fn par_sink<T: Send>(
     order: &[usize],
     f: impl Fn(usize) -> T + Sync,
     mut sink: impl FnMut(usize, T),
 ) {
+    use std::sync::Condvar;
+
     let n = order.len();
+    if n == 0 {
+        return;
+    }
     let next = AtomicUsize::new(0);
     let slots: Mutex<Vec<Option<std::thread::Result<T>>>> =
         Mutex::new((0..n).map(|_| None).collect());
-    let ready = std::sync::Condvar::new();
-    std::thread::scope(|s| {
-        for _ in 0..search::threads().min(n).max(1) {
-            let _ = std::thread::Builder::new()
-                .stack_size(64 << 20)
-                .spawn_scoped(s, || {
-                    loop {
-                        let i = next.fetch_add(1, Ordering::Relaxed);
-                        if i >= n {
-                            break;
-                        }
-                        // a panic is handed to the caller instead of leaving it waiting for this slot
-                        let v =
-                            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(order[i])));
-                        slots.lock().unwrap()[order[i]] = Some(v);
+    let ready = Condvar::new();
+    // a pool worker parked in the consume loop below cannot also run the spawned tasks,
+    // and on a one-thread pool nothing else can either: called from inside the pool, the
+    // order is trivially kept by running inline
+    if rayon::current_thread_index().is_some() {
+        for (k, &task) in order.iter().enumerate() {
+            sink(k, f(task));
+        }
+        return;
+    }
+    crate::pool::get().in_place_scope(|s| {
+        let workers = crate::pool::get().current_num_threads().min(n);
+        for _ in 0..workers {
+            let (next, slots, ready, order, f) = (&next, &slots, &ready, order, &f);
+            s.spawn(move |_| {
+                loop {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    if i >= n {
+                        break;
+                    }
+                    // a panic is handed to the caller instead of leaving it waiting for this slot
+                    let v = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(order[i])));
+                    // a poisoned `slots` means the caller's sink is gone: nothing to hand it to
+                    if let Ok(mut g) = slots.lock() {
+                        g[order[i]] = Some(v);
+                        drop(g);
                         ready.notify_all();
                     }
-                });
+                }
+            });
         }
         for k in 0..n {
             let mut g = slots.lock().unwrap();

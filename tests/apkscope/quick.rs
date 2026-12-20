@@ -292,3 +292,21 @@ fn flutter_sees_libs_in_xapk_splits() {
     );
     let _ = std::fs::remove_file(&xapk);
 }
+
+/// `par_sink` hands its sink every result in index order, whatever order the work
+/// finishes in — the property the whole-APK decompile's identical output rests on.
+#[test]
+fn par_sink_hands_results_in_index_order() {
+    let order: Vec<usize> = (0..24).collect();
+    let mut seen: Vec<(usize, usize)> = Vec::new();
+    super::par_sink(
+        &order,
+        |k| {
+            // the later tasks finish first: a fixed, reversed delay
+            std::thread::sleep(std::time::Duration::from_micros(((24 - k) * 100) as u64));
+            k * 3
+        },
+        |k, v| seen.push((k, v)),
+    );
+    assert_eq!(seen, (0..24).map(|k| (k, k * 3)).collect::<Vec<_>>());
+}

@@ -848,63 +848,139 @@ fn cap(text: String, max: usize) -> String {
 }
 
 pub fn serve() -> Result<(), String> {
-    let mut workers: HashMap<String, Worker> = HashMap::new();
-    let mut live: Option<Live> = None;
-    let stdin = std::io::stdin();
-    let mut out = std::io::stdout().lock();
-    for line in stdin.lock().lines() {
-        let line = line.map_err(|e| e.to_string())?;
-        if line.trim().is_empty() {
-            continue;
+    // A current-thread reactor keeps stdin live while a call runs: `ping`, `initialize`,
+    // `tools/list` and notifications are answered right away instead of queueing behind a
+    // long `tools/call`. The calls themselves run on one plain thread, in arrival order,
+    // against the same per-APK workers and Frida state as before — a call never overlaps
+    // another call, so replies to calls keep their order; only the cheap protocol messages
+    // may overtake one.
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    rt.block_on(async {
+        // (request id, tool name, arguments) — std mpsc: sent from the reactor, never awaited
+        let (call_tx, call_rx) = std::sync::mpsc::channel::<(Value, String, Value)>();
+        let (done_tx, mut done_rx) = tokio::sync::mpsc::unbounded_channel::<Reply>();
+        std::thread::Builder::new()
+            .name("mcp-call".into())
+            .spawn(move || {
+                let mut workers: HashMap<String, Worker> = HashMap::new();
+                let mut live: Option<Live> = None;
+                for (id, name, args) in call_rx {
+                    let max = n(&args, "max_chars").map_or(MAX_CHARS, |m| m as usize);
+                    let res = if name.starts_with("frida_") && name != "frida_hook_script" {
+                        live_call(&mut live, &name, &args)
+                    } else {
+                        call(&mut workers, &name, &args)
+                    };
+                    let (text, ok) = res.unwrap_or_else(|e| (e, false));
+                    let result = json!({
+                        "content": [{"type": "text", "text": cap(text, max)}],
+                        "isError": !ok
+                    });
+                    if done_tx.send(Reply { id, result }).is_err() {
+                        break;
+                    }
+                }
+            })
+            .map_err(|e| e.to_string())?;
+        let mut stdin = {
+            use tokio::io::AsyncBufReadExt as _;
+            tokio::io::BufReader::new(tokio::io::stdin()).lines()
+        };
+        let mut out = std::io::stdout().lock();
+        // stdin may close while a call still runs: answer the in-flight calls, then leave
+        let (mut closed, mut inflight) = (false, 0usize);
+        loop {
+            if closed && inflight == 0 {
+                break;
+            }
+            tokio::select! {
+                line = stdin.next_line(), if !closed => {
+                    let line = match line {
+                        Ok(Some(l)) => l,
+                        Ok(None) => {
+                            closed = true;
+                            continue;
+                        }
+                        Err(e) => return Err(e.to_string()),
+                    };
+                    if line.trim().is_empty() {
+                        continue;
+                    }
+                    let msg: Value = match serde_json::from_str(&line) {
+                        Ok(v) => v,
+                        Err(e) => {
+                            let _ = writeln!(
+                                out,
+                                "{}",
+                                json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": e.to_string()}})
+                            );
+                            continue;
+                        }
+                    };
+                    // notifications get no reply
+                    let Some(id) = msg.get("id").cloned() else {
+                        continue;
+                    };
+                    let method = msg["method"].as_str().unwrap_or_default().to_string();
+                    let params = msg["params"].clone();
+                    let reply = match method.as_str() {
+                        "initialize" => Ok(json!({
+                            "protocolVersion": params["protocolVersion"].as_str().unwrap_or(PROTOCOL),
+                            "capabilities": {"tools": {}},
+                            "serverInfo": {"name": "apkscope", "version": crate::upgrade::identity().version},
+                            "instructions": "apkscope reads, patches, rebuilds, signs and installs Android APKs by itself: no apktool, smali.jar, baksmali, jadx, zipalign or apksigner needed. Read: start with apk_info, then find_refs / list_classes / search to locate code, then decompile only the classes (or one method) you need. Patch: get_smali (one class as text, or out_dir for the whole app as .smali files) and/or decode_resources, edit, then build_apk (smali files or the folder) (assembles the smali into the right DEX, zipaligns, signs; with no edits it re-signs), verify_signature, install_apk. Check it live: frida_setup, frida_start, frida_hook. Also built in: security scan (scan), the app's HTTP API / URLs / secrets / server config (search scopes api, urls, secrets, config), constants and message ids (consts, returns), callers / call graphs / field access, string decryption (decrypt_strings), version diffs (diff_apks), size, Unity IL2CPP and Flutter apps, React Native / Hermes bundle strings, packed apps (dump_app), renames and comments with JADX / Enigma / ProGuard mappings (rename, comment, mapping), a full Gradle export (export_project). Before reaching for another tool, check this list and the tool descriptions. Calls on the same APK get faster after the first ones: a warm session loads in the background (pass cache: false to opt out)."
+                        })),
+                        "ping" => Ok(json!({})),
+                        "tools/list" => Ok(json!({"tools": tools()})),
+                        "tools/call" => {
+                            // off the reactor: the call thread answers through `done`
+                            inflight += 1;
+                            let _ = call_tx.send((
+                                id,
+                                params["name"].as_str().unwrap_or_default().to_string(),
+                                params.get("arguments").cloned().unwrap_or(json!({})),
+                            ));
+                            continue;
+                        }
+                        _ => Err(json!({"code": -32601, "message": format!("method not found: {method}")})),
+                    };
+                    let msg = match reply {
+                        Ok(r) => json!({"jsonrpc": "2.0", "id": id, "result": r}),
+                        Err(e) => json!({"jsonrpc": "2.0", "id": id, "error": e}),
+                    };
+                    let _ = writeln!(out, "{msg}");
+                    let _ = out.flush();
+                }
+                done = done_rx.recv() => {
+                    match done {
+                        Some(r) => {
+                            inflight -= 1;
+                            let _ = writeln!(out, "{}", r.json());
+                            let _ = out.flush();
+                        }
+                        // the call thread is gone: no reply can follow
+                        None => return Err("the call thread exited".into()),
+                    }
+                }
+            }
         }
-        let msg: Value = match serde_json::from_str(&line) {
-            Ok(v) => v,
-            Err(e) => {
-                let _ = writeln!(
-                    out,
-                    "{}",
-                    json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": e.to_string()}})
-                );
-                continue;
-            }
-        };
-        // notifications get no reply
-        let Some(id) = msg.get("id").cloned() else {
-            continue;
-        };
-        let method = msg["method"].as_str().unwrap_or_default();
-        let params = &msg["params"];
-        let reply = match method {
-            "initialize" => Ok(json!({
-                "protocolVersion": params["protocolVersion"].as_str().unwrap_or(PROTOCOL),
-                "capabilities": {"tools": {}},
-                "serverInfo": {"name": "apkscope", "version": crate::upgrade::identity().version},
-                "instructions": "apkscope reads, patches, rebuilds, signs and installs Android APKs by itself: no apktool, smali.jar, baksmali, jadx, zipalign or apksigner needed. Read: start with apk_info, then find_refs / list_classes / search to locate code, then decompile only the classes (or one method) you need. Patch: get_smali (one class as text, or out_dir for the whole app as .smali files) and/or decode_resources, edit, then build_apk (smali files or the folder) (assembles the smali into the right DEX, zipaligns, signs; with no edits it re-signs), verify_signature, install_apk. Check it live: frida_setup, frida_start, frida_hook. Also built in: security scan (scan), the app's HTTP API / URLs / secrets / server config (search scopes api, urls, secrets, config), constants and message ids (consts, returns), callers / call graphs / field access, string decryption (decrypt_strings), version diffs (diff_apks), size, Unity IL2CPP and Flutter apps, React Native / Hermes bundle strings, packed apps (dump_app), renames and comments with JADX / Enigma / ProGuard mappings (rename, comment, mapping), a full Gradle export (export_project). Before reaching for another tool, check this list and the tool descriptions. Calls on the same APK get faster after the first ones: a warm session loads in the background (pass cache: false to opt out)."
-            })),
-            "ping" => Ok(json!({})),
-            "tools/list" => Ok(json!({"tools": tools()})),
-            "tools/call" => {
-                let name = params["name"].as_str().unwrap_or_default();
-                let args = params.get("arguments").cloned().unwrap_or(json!({}));
-                let max = n(&args, "max_chars").map_or(MAX_CHARS, |m| m as usize);
-                let res = if name.starts_with("frida_") && name != "frida_hook_script" {
-                    live_call(&mut live, name, &args)
-                } else {
-                    call(&mut workers, name, &args)
-                };
-                let (text, ok) = res.unwrap_or_else(|e| (e, false));
-                Ok(json!({"content": [{"type": "text", "text": cap(text, max)}], "isError": !ok}))
-            }
-            _ => Err(json!({"code": -32601, "message": format!("method not found: {method}")})),
-        };
-        let msg = match reply {
-            Ok(r) => json!({"jsonrpc": "2.0", "id": id, "result": r}),
-            Err(e) => json!({"jsonrpc": "2.0", "id": id, "error": e}),
-        };
-        let _ = writeln!(out, "{msg}");
-        let _ = out.flush();
+        Ok(())
+    })
+}
+
+/// A finished `tools/call`: the request id and its reply payload.
+struct Reply {
+    id: Value,
+    result: serde_json::Value,
+}
+
+impl Reply {
+    fn json(self) -> String {
+        json!({"jsonrpc": "2.0", "id": self.id, "result": self.result}).to_string()
     }
-    Ok(())
 }
 
 /// `apkscope worker <apk>`: keeps one APK warm and answers one JSON request per line
