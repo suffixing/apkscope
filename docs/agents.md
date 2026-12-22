@@ -31,6 +31,7 @@ native code from the splits too, `size` reads the outer file.
 | Question | Command |
 |---|---|
 | What is this app? | `info app.apk` (package, SDKs, permissions, components, native libs with meanings) |
+| Which SDKs and trackers does it embed | `fingerprint app.apk` (evidence, versions; `--all` adds the Exodus tracker list, `--exodus` uses it alone, `--strings` also scans DEX strings, `--diff old.apk` between builds, `--snapshot` for a stable hash) |
 | Quick security pass | `scan app.apk` (`--filter TEXT`, `--limit`/`--offset` to page it) |
 | Where does the size go? | `size app.apk` |
 | Every class that uses a string | `refs app.apk string "api/v1/login"` (add `--java` for the lines) |

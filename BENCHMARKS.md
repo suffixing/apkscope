@@ -373,8 +373,9 @@ thermal or background drift lands on both sides) with the runs' spread scaled to
 error of the median as the `±`, a figure that neither grows with the run count nor is set by
 one outlier alone — and a Δ column judging every other column against the first: `within
 noise` while the medians' gap is within about twice the two `±` added, else `faster`/`slower`,
-so a difference that is only noise does not pass for a real one (#91). `--pr <N>` benches a pull
-request against its base, `--bin <path>` measures given binaries as-is, `--class` names the
+so a difference that is only noise does not pass for a real one (#91). The `fingerprint` row is
+opt-in (`--case fingerprint`): older refs do not have the command, so a plain run leaves it out.
+`--pr <N>` benches a pull request against its base, `--bin <path>` measures given binaries as-is, `--class` names the
 class the one-class rows use, `--hash` also fails (exit 3) when two builds' outputs differ,
 `--selftest` asserts the noise math with no APK, and `--format json` / `svg` print or draw the
 same numbers. Every report names the machine it ran on — CPU model, cores/threads, RAM and OS,

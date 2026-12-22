@@ -6,6 +6,11 @@
 //! medians, the `--hash` digests and every output format work off the registry.
 //! To add a case, add one entry (and its `args` function) here, and give the case
 //! table in `BENCHMARKS.md` its row.
+//!
+//! A case whose command a built ref may lack (a feature that ships in one PR but
+//! not in `main` yet) is [`CaseDef::opt_in`]: it stays out of the default set — a
+//! `--compare` column built from a ref without the command would spend every run
+//! failing — and runs only when `--case` names it.
 
 use std::path::Path;
 
@@ -30,6 +35,9 @@ pub(crate) struct CaseDef {
     pub(crate) needs_class: bool,
     /// only apkscope does it; `--tool` columns show —
     pub(crate) apkscope_only: bool,
+    /// not in the default set: the case measures a command a built ref may lack
+    /// (it ships in a PR, not yet in `main`), so it runs only when `--case` names it
+    pub(crate) opt_in: bool,
     /// the case-specific argv, spliced after the cold-run flags every run gets
     pub(crate) args: fn(&CaseInput) -> Vec<String>,
 }
@@ -50,6 +58,7 @@ const CASES: &[CaseDef] = &[
         label: "`apkscope info`",
         needs_class: false,
         apkscope_only: true,
+        opt_in: false,
         args: info_args,
     },
     CaseDef {
@@ -57,6 +66,7 @@ const CASES: &[CaseDef] = &[
         label: "`apkscope classes`",
         needs_class: false,
         apkscope_only: true,
+        opt_in: false,
         args: classes_args,
     },
     CaseDef {
@@ -64,6 +74,7 @@ const CASES: &[CaseDef] = &[
         label: "`apkscope strings`",
         needs_class: false,
         apkscope_only: true,
+        opt_in: false,
         args: strings_args,
     },
     CaseDef {
@@ -71,6 +82,7 @@ const CASES: &[CaseDef] = &[
         label: "`apkscope decompile` (one class)",
         needs_class: true,
         apkscope_only: true,
+        opt_in: false,
         args: decompile_args,
     },
     CaseDef {
@@ -78,6 +90,7 @@ const CASES: &[CaseDef] = &[
         label: "`apkscope smali` (one class)",
         needs_class: true,
         apkscope_only: true,
+        opt_in: false,
         args: smali_args,
     },
     CaseDef {
@@ -85,6 +98,7 @@ const CASES: &[CaseDef] = &[
         label: "`apkscope build`",
         needs_class: false,
         apkscope_only: true,
+        opt_in: false,
         args: build_args,
     },
     // the whole-APK row: `apkscope decompile <apk>` for apkscope, `<tool> <apk>` for tools
@@ -93,13 +107,32 @@ const CASES: &[CaseDef] = &[
         label: "the whole APK",
         needs_class: false,
         apkscope_only: false,
+        opt_in: false,
         args: whole_args,
+    },
+    // opt-in: the `fingerprint` command (PR #51) is not in every ref a column can be
+    // built from — `main` and older tags lack it — so the default set leaves this row
+    // out and it runs only when `--case fingerprint` names it; the flags are the full
+    // report the PR benchmarks: both catalogs merged and the string pool scanned
+    CaseDef {
+        id: "fingerprint",
+        label: "`apkscope fingerprint` (--all --strings)",
+        needs_class: false,
+        apkscope_only: true,
+        opt_in: true,
+        args: fingerprint_args,
     },
 ];
 
-/// The full case set, in table order.
+/// The full case set, in table order — the `--case` lookup pool and the help list.
 pub(crate) fn all_cases() -> &'static [CaseDef] {
     CASES
+}
+
+/// What a plain `cargo bench --` runs: every case except the opt-in rows, which
+/// measure commands a built ref may lack and would fail every run of such a column.
+pub(crate) fn default_cases() -> impl Iterator<Item = &'static CaseDef> {
+    CASES.iter().filter(|c| !c.opt_in)
 }
 
 /// The `--case` lookup.
@@ -145,4 +178,15 @@ fn build_args(i: &CaseInput) -> Vec<String> {
 
 fn whole_args(i: &CaseInput) -> Vec<String> {
     vec!["decompile".into(), i.apk.display().to_string()]
+}
+
+/// The full fingerprint report both catalogs at once — the command the PR's numbers
+/// are quoted for — on the APK under test.
+fn fingerprint_args(i: &CaseInput) -> Vec<String> {
+    vec![
+        "fingerprint".into(),
+        i.apk.display().to_string(),
+        "--all".into(),
+        "--strings".into(),
+    ]
 }

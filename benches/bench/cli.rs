@@ -64,7 +64,9 @@ pub(crate) struct Opts {
     pub(crate) runs: usize,
 
     /// only these cases (repeatable): info, classes, strings, decompile, smali,
-    /// build, whole
+    /// build, whole, fingerprint — the default set runs every case except the
+    /// opt-in ones (fingerprint: its command ships in a PR, not in every
+    /// buildable ref), which run only when named here
     #[arg(long = "case", value_name = "NAME")]
     pub(crate) only_cases: Vec<String>,
 

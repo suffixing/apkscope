@@ -687,16 +687,12 @@ pub fn flutter(
     };
 
     let bytes = read_entry(path, &app)?.ok_or_else(|| format!("{app}: entry vanished"))?;
-    // Dart snapshot header: magic f5 f5 dc dc, then (past the length/kind fields) a 32-hex
-    // version hash immediately followed by the printable features string (arch, mode).
-    if let Some(m) = bytes.windows(4).position(|w| w == [0xf5, 0xf5, 0xdc, 0xdc])
-        && let Some(h) = (m + 4..(m + 64).min(bytes.len().saturating_sub(32)))
-            .find(|&i| bytes[i..i + 32].iter().all(u8::is_ascii_hexdigit))
-    {
-        out.push(format!(
-            "dart snapshot: {}",
-            String::from_utf8_lossy(&bytes[h..h + 32])
-        ));
+    // Dart snapshot header: magic f5 f5 dc dc, then (past the length/kind fields) the
+    // 32-character ASCII-hex version hash immediately followed by the printable
+    // features string (arch, mode). The hash reading is `fingerprint::pin`'s — the
+    // one reader, so `quick` and the fingerprint report print the same value.
+    if let Some((h, hash)) = crate::fingerprint::flutter_snapshot(&bytes) {
+        out.push(format!("dart snapshot: {hash}"));
         let tail = &bytes[h + 32..(h + 32 + 256).min(bytes.len())];
         if let Some(feat) = crate::elf::strings(tail, 8).into_iter().next() {
             out.push(format!("  features: {feat}"));
